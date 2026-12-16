@@ -1,0 +1,1560 @@
+
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Horror Kip VR</title>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080808;color:white;font-family:Arial;overflow:hidden}
+#menu{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#080808}
+.panel{width:min(440px,92vw);max-height:95vh;overflow:auto;padding:25px;background:#191919;border:1px solid #771818;border-radius:12px;text-align:center}
+h1{color:#e33;font-size:38px;text-shadow:0 0 15px #900}
+p{color:#bbb;line-height:1.5}
+select,button,input{width:100%;margin-top:12px;padding:13px;border-radius:7px;border:1px solid #555;background:#292929;color:white;font-size:16px}
+button{background:#941515;border:0;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.4;cursor:not-allowed}
+#vrButton{background:#16752b}
+#status{min-height:25px;color:#ff8888;font-size:13px;margin-top:12px}
+#hud{position:fixed;top:12px;left:12px;z-index:5;padding:10px 14px;background:#000a;border:1px solid #555;border-radius:8px;display:none;pointer-events:none}
+#message{position:fixed;inset:0;z-index:8;display:none;align-items:center;justify-content:center;text-align:center;font-size:32px;font-weight:bold;background:#000b;pointer-events:none}
+#message span{display:block;font-size:17px;color:#ddd;margin-top:15px}
+.small{font-size:12px;color:#888}
+label{display:block;margin-top:14px;color:#ddd}
+
+#roomBox{margin-top:14px;padding-top:12px;border-top:1px solid #444}
+#roomCode{letter-spacing:2px;text-transform:uppercase;text-align:center}
+#startButton{background:#176b35}
+#mobileControls{display:none;position:fixed;inset:0;z-index:6;pointer-events:none;touch-action:none}
+#stickBase{position:absolute;left:22px;bottom:28px;width:132px;height:132px;border-radius:50%;background:#ffffff22;border:2px solid #ffffff66;pointer-events:auto;touch-action:none}
+#stickKnob{position:absolute;left:40px;top:40px;width:48px;height:48px;border-radius:50%;background:#ffffffaa}
+#lookHint{position:absolute;right:18px;bottom:25px;color:#ffffff99;font-size:12px}
+#playerCount{font-size:12px;color:#9bd6a7;margin-top:8px}
+canvas{display:block}
+@media (pointer:coarse){#mobileControls.active{display:block}}
+
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+</head>
+
+<body>
+
+<div id="menu">
+  <div class="panel">
+    <h1>HORROR KIP</h1>
+    <p>Ontsnap uit het doolhof voordat het monster je vindt.</p>
+
+    <label for="levelSelect">Kies een level</label>
+    <select id="levelSelect"></select>
+
+    <label for="speed">Loopsnelheid</label>
+    <input id="speed" type="range" min="1" max="8" value="4">
+
+    <label for="timer">Speeltijd in seconden</label>
+    <input id="timer" type="number" min="10" max="1800" value="180">
+
+    <label for="monsterMode">Gedrag van het monster</label>
+    <select id="monsterMode">
+      <option value="volgen">Monster volgt mij</option>
+      <option value="willekeurig">Monster loopt willekeurig</option>
+    </select>
+
+    <button id="loadButton">Laad level</button>
+    <button id="startButton" disabled>Start spel (pc / mobiel)</button>
+    <button id="vrButton" disabled>Start VR</button>
+    <div id="roomBox">
+      <label for="playerName">Spelersnaam</label>
+      <input id="playerName" maxlength="18" placeholder="Jouw naam" value="Speler">
+      <label for="roomCode">Kamercode</label>
+      <input id="roomCode" maxlength="8" placeholder="Bijv. KIP123">
+      <button id="createRoomButton">Maak multiplayerkamer</button>
+      <button id="joinRoomButton">Join kamer</button>
+      <div id="playerCount">Nog niet verbonden met multiplayer.</div>
+      <p class="small">Multiplayer vereist een Supabase-configuratie (zie README).</p>
+    </div>
+
+    <div id="status">Bezig met laden...</div>
+
+    <p class="small">
+      Quest 3: open via HTTPS in Quest Browser.<br>
+      Linker joystick = lopen. Rechter joystick = draaien.
+    </p>
+  </div>
+</div>
+
+<div id="hud">
+  <div id="levelText">Level: 1</div>
+  <div id="timeText">Tijd: 180</div>
+  <div id="gameText">Zoek de uitgang!</div>
+</div>
+
+<div id="message"></div>
+<div id="mobileControls">
+  <div id="stickBase"><div id="stickKnob"></div></div>
+  <div id="lookHint">Sleep rechts om rond te kijken</div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+
+/* =========================
+   INSTELLINGEN
+========================= */
+
+const TILE = 40;
+const WALL_HEIGHT = 2.5;
+const PLAYER_RADIUS = 0.22;
+const MONSTER_SPEED = 1.875;
+const EINDE_DUUR = 5;
+
+let levelData = null;
+let levelBreedte = 20;
+let levelHoogte = 15;
+let muren = [];
+
+let speler, camera, monster, uitgang, wereld;
+
+let gekozenLevel = 1;
+let speeltijd = 180;
+let resterendeTijd = 180;
+let loopsnelheid = 4;
+let monsterModus = "volgen";
+
+let gameGestart = false;
+let gameEinde = false;
+let eindeSoort = "";
+let herstartTimer = 0;
+let overgangBezig = false;
+
+let monsterPad = [];
+let monsterPadTimer = 0;
+let monsterDoel = null;
+let vorigeDraai = 0;
+
+/* Laatste veilige positie van het hoofd */
+let laatsteVeiligeHoofdPositie = null;
+
+const klok = new THREE.Clock();
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: "high-performance"
+});
+
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050505);
+scene.fog = new THREE.FogExp2(0x050505, 0.075);
+
+camera = new THREE.PerspectiveCamera(
+  75,
+  window.innerWidth / window.innerHeight,
+  0.05,
+  100
+);
+
+speler = new THREE.Group();
+speler.position.set(1, 0, 1);
+speler.add(camera);
+camera.position.y = 1.6;
+scene.add(speler);
+
+/* Licht */
+
+scene.add(new THREE.AmbientLight(0x404040, 0.45));
+
+const maanlicht = new THREE.DirectionalLight(0x667799, 0.35);
+maanlicht.position.set(5, 10, 5);
+maanlicht.castShadow = true;
+scene.add(maanlicht);
+
+/* Zaklamp */
+
+const flashlight = new THREE.SpotLight(
+  0xffffff, 8, 18, Math.PI / 7, 0.45, 1.2
+);
+flashlight.castShadow = true;
+flashlight.position.set(0, 0, 0);
+flashlight.target.position.set(0, 0, -1);
+camera.add(flashlight);
+camera.add(flashlight.target);
+
+/* VR-scherm dat aan de camera vastzit */
+
+const berichtCanvas = document.createElement("canvas");
+berichtCanvas.width = 1024;
+berichtCanvas.height = 512;
+
+const berichtContext = berichtCanvas.getContext("2d");
+const berichtTexture = new THREE.CanvasTexture(berichtCanvas);
+
+const berichtMateriaal = new THREE.MeshBasicMaterial({
+  map: berichtTexture,
+  transparent: true,
+  depthTest: false,
+  depthWrite: false
+});
+
+const vrBericht = new THREE.Mesh(
+  new THREE.PlaneGeometry(2.2, 1.1),
+  berichtMateriaal
+);
+
+vrBericht.position.set(0, 0, -2.5);
+vrBericht.renderOrder = 1000;
+vrBericht.visible = false;
+camera.add(vrBericht);
+
+function tekenVRBericht(titel, uitleg, seconden) {
+  berichtContext.clearRect(0, 0, 1024, 512);
+
+  berichtContext.fillStyle = "rgba(0,0,0,0.88)";
+  berichtContext.fillRect(0, 0, 1024, 512);
+
+  berichtContext.strokeStyle = eindeSoort === "gewonnen" ? "#16cc55" : "#cc2222";
+  berichtContext.lineWidth = 10;
+  berichtContext.strokeRect(8, 8, 1008, 496);
+
+  berichtContext.textAlign = "center";
+  berichtContext.fillStyle = eindeSoort === "gewonnen" ? "#44ff77" : "#ff4444";
+  berichtContext.font = "bold 64px Arial";
+  berichtContext.fillText(titel, 512, 190);
+
+  berichtContext.fillStyle = "#ffffff";
+  berichtContext.font = "34px Arial";
+  berichtContext.fillText(uitleg, 512, 270);
+
+  berichtContext.fillStyle = "#ffdd66";
+  berichtContext.font = "bold 42px Arial";
+  berichtContext.fillText(
+    `Verder over ${Math.max(0, Math.ceil(seconden))} seconden`,
+    512,
+    380
+  );
+
+  berichtTexture.needsUpdate = true;
+}
+
+/* Materialen */
+
+const vloerMateriaal = new THREE.MeshStandardMaterial({
+  color: 0x242424,
+  roughness: 1
+});
+
+const muurMateriaal = new THREE.MeshStandardMaterial({
+  color: 0x333333,
+  roughness: 0.95
+});
+
+const dakMateriaal = new THREE.MeshStandardMaterial({
+  color: 0x101010,
+  side: THREE.DoubleSide
+});
+
+const uitgangMateriaal = new THREE.MeshStandardMaterial({
+  color: 0x00aa35,
+  emissive: 0x006622,
+  emissiveIntensity: 1
+});
+
+/* =========================
+   HULPFUNCTIES
+========================= */
+
+function status(tekst) {
+  document.getElementById("status").textContent = tekst;
+}
+
+function toonBericht(titel, uitleg) {
+  const el = document.getElementById("message");
+  el.innerHTML = `${titel}<span>${uitleg}</span>`;
+  el.style.display = "flex";
+}
+
+function verbergBericht() {
+  document.getElementById("message").style.display = "none";
+  vrBericht.visible = false;
+}
+
+function geldigePositie(pos) {
+  return pos &&
+    Number.isFinite(Number(pos.x)) &&
+    Number.isFinite(Number(pos.y));
+}
+
+function pixelNaarWereld(pos) {
+  return {
+    x: Number(pos.x) / TILE,
+    z: Number(pos.y) / TILE
+  };
+}
+
+function tegelVanWereld(x, z) {
+  return {
+    x: Math.floor(x),
+    y: Math.floor(z)
+  };
+}
+
+function positieInWereld(x, z) {
+  return x >= 0 && z >= 0 &&
+    x < levelBreedte && z < levelHoogte;
+}
+
+/* =========================
+   MUURCONTROLE
+========================= */
+
+function puntRaaktMuur(x, z, radius = 0) {
+  for (const muur of muren) {
+    const dichtX = Math.max(muur.x, Math.min(x, muur.x + muur.w));
+    const dichtZ = Math.max(muur.z, Math.min(z, muur.z + muur.h));
+
+    const dx = x - dichtX;
+    const dz = z - dichtZ;
+
+    if (dx * dx + dz * dz < radius * radius) return true;
+
+    if (
+      x >= muur.x - radius &&
+      x <= muur.x + muur.w + radius &&
+      z >= muur.z - radius &&
+      z <= muur.z + muur.h + radius
+    ) return true;
+  }
+
+  return false;
+}
+
+function isBeloopbaar(x, z) {
+  if (!positieInWereld(x, z)) return false;
+  return !puntRaaktMuur(x + 0.5, z + 0.5, 0.05);
+}
+
+function spelerKanNaar(x, z) {
+  if (
+    x < PLAYER_RADIUS ||
+    z < PLAYER_RADIUS ||
+    x > levelBreedte - PLAYER_RADIUS ||
+    z > levelHoogte - PLAYER_RADIUS
+  ) return false;
+
+  return !puntRaaktMuur(x, z, PLAYER_RADIUS);
+}
+
+/*
+  Haal de echte wereldpositie van de VR-camera op.
+  Dit is de positie van het hoofd, inclusief room-scale beweging.
+*/
+function hoofdWereldPositie() {
+  camera.updateMatrixWorld(true);
+  const positie = new THREE.Vector3();
+  camera.getWorldPosition(positie);
+  return positie;
+}
+
+/*
+  Als je fysiek met je hoofd een muur in beweegt,
+  verschuift het speelveld terug naar de laatste veilige positie.
+*/
+function controleerHoofdBotsing() {
+  if (!levelData || !renderer.xr.isPresenting) return;
+
+  const hoofd = hoofdWereldPositie();
+
+  if (!laatsteVeiligeHoofdPositie) {
+    if (spelerKanNaar(hoofd.x, hoofd.z)) {
+      laatsteVeiligeHoofdPositie = hoofd.clone();
+    }
+    return;
+  }
+
+  if (!spelerKanNaar(hoofd.x, hoofd.z)) {
+    const verschilX = laatsteVeiligeHoofdPositie.x - hoofd.x;
+    const verschilZ = laatsteVeiligeHoofdPositie.z - hoofd.z;
+
+    speler.position.x += verschilX;
+    speler.position.z += verschilZ;
+
+    camera.updateMatrixWorld(true);
+  } else {
+    laatsteVeiligeHoofdPositie.copy(hoofd);
+  }
+}
+
+/* =========================
+   UITGANG ZOEKEN
+========================= */
+
+function bepaalUitgang(data) {
+  if (geldigePositie(data.uitgangStart)) {
+    const p = pixelNaarWereld(data.uitgangStart);
+    return {
+      x: Math.floor(p.x),
+      y: Math.floor(p.z)
+    };
+  }
+
+  /*
+    In sommige levels bevat beloopbaar tegelcoördinaten
+    in plaats van pixelcoördinaten.
+  */
+  if (Array.isArray(data.beloopbaar) && data.beloopbaar.length) {
+    const start = pixelNaarWereld(data.spelerStart);
+
+    const punten = data.beloopbaar
+      .filter(p =>
+        p &&
+        Number.isFinite(Number(p.x)) &&
+        Number.isFinite(Number(p.y))
+      )
+      .slice()
+      .sort((a, b) => {
+        const da = (Number(a.x) - start.x) ** 2 +
+                   (Number(a.y) - start.z) ** 2;
+        const db = (Number(b.x) - start.x) ** 2 +
+                   (Number(b.y) - start.z) ** 2;
+        return db - da;
+      });
+
+    for (const p of punten) {
+      const x = Math.floor(Number(p.x));
+      const y = Math.floor(Number(p.y));
+
+      if (isBeloopbaar(x, y)) return { x, y };
+    }
+  }
+
+  /* Anders: verste bereikbare tegel zoeken */
+  const start = pixelNaarWereld(data.spelerStart);
+
+  const begin = {
+    x: Math.floor(start.x),
+    y: Math.floor(start.z)
+  };
+
+  const queue = [begin];
+  const bezocht = new Set();
+  const richtingen = [[1,0],[-1,0],[0,1],[0,-1]];
+
+  let beste = begin;
+  let besteAfstand = -1;
+
+  while (queue.length) {
+    const p = queue.shift();
+    const key = `${p.x},${p.y}`;
+
+    if (bezocht.has(key)) continue;
+    bezocht.add(key);
+
+    const afstand =
+      (p.x - begin.x) ** 2 +
+      (p.y - begin.y) ** 2;
+
+    if (afstand > besteAfstand) {
+      besteAfstand = afstand;
+      beste = p;
+    }
+
+    for (const [dx, dy] of richtingen) {
+      const nx = p.x + dx;
+      const ny = p.y + dy;
+      const nk = `${nx},${ny}`;
+
+      if (!bezocht.has(nk) && isBeloopbaar(nx, ny)) {
+        queue.push({ x: nx, y: ny });
+      }
+    }
+  }
+
+  return beste;
+}
+
+/* =========================
+   LEVEL LADEN
+========================= */
+
+function controleerLevel(data) {
+  if (!data || typeof data !== "object") {
+    throw new Error("Ongeldig levelbestand.");
+  }
+
+  if (
+    !Number.isFinite(Number(data.breedte)) ||
+    !Number.isFinite(Number(data.hoogte))
+  ) {
+    throw new Error("Breedte of hoogte ontbreekt.");
+  }
+
+  if (!geldigePositie(data.spelerStart)) {
+    throw new Error("spelerStart ontbreekt.");
+  }
+
+  if (!geldigePositie(data.monsterStart)) {
+    throw new Error("monsterStart ontbreekt.");
+  }
+
+  if (!Array.isArray(data.muren)) {
+    throw new Error("De muren ontbreken.");
+  }
+}
+
+async function laadLevelBestand(nummer) {
+  const url = new URL(`level${nummer}.json`, window.location.href);
+  const response = await fetch(url, { cache: "no-store" });
+
+  if (response.status === 404) {
+    throw new Error(
+      `level${nummer}.json bestaat niet.`
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(`Level laden mislukt: HTTP ${response.status}`);
+  }
+
+  const data = await response.json();
+  controleerLevel(data);
+  return data;
+}
+
+/* =========================
+   WERELD BOUWEN
+========================= */
+
+function verwijderWereld() {
+  if (wereld) {
+    scene.remove(wereld);
+
+    wereld.traverse(obj => {
+      if (obj.geometry) obj.geometry.dispose();
+
+      if (obj.material) {
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach(m => m.dispose());
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
+  }
+
+  wereld = new THREE.Group();
+  scene.add(wereld);
+
+  monster = null;
+  uitgang = null;
+  muren = [];
+  monsterPad = [];
+  monsterDoel = null;
+  laatsteVeiligeHoofdPositie = null;
+}
+
+function bouwWereld(data) {
+  verwijderWereld();
+
+  levelData = data;
+
+  levelBreedte = Number(data.breedte);
+  levelHoogte = Number(data.hoogte);
+
+  /* Vloer */
+  const vloer = new THREE.Mesh(
+    new THREE.PlaneGeometry(levelBreedte, levelHoogte),
+    vloerMateriaal
+  );
+
+  vloer.rotation.x = -Math.PI / 2;
+  vloer.position.set(levelBreedte / 2, 0, levelHoogte / 2);
+  vloer.receiveShadow = true;
+  wereld.add(vloer);
+
+  /* Dak */
+  const dak = new THREE.Mesh(
+    new THREE.PlaneGeometry(levelBreedte, levelHoogte),
+    dakMateriaal
+  );
+
+  dak.rotation.x = Math.PI / 2;
+  dak.position.set(levelBreedte / 2, WALL_HEIGHT, levelHoogte / 2);
+  wereld.add(dak);
+
+  /* Muren: JSON gebruikt pixels */
+  for (const m of data.muren) {
+    const x = Number(m.x) / TILE;
+    const z = Number(m.y) / TILE;
+    const w = Number(m.w) / TILE;
+    const h = Number(m.h) / TILE;
+
+    if (![x, z, w, h].every(Number.isFinite) || w <= 0 || h <= 0) {
+      continue;
+    }
+
+    muren.push({ x, z, w, h });
+
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, WALL_HEIGHT, h),
+      muurMateriaal
+    );
+
+    mesh.position.set(x + w / 2, WALL_HEIGHT / 2, z + h / 2);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    wereld.add(mesh);
+  }
+
+  /* Uitgang */
+  const exitTegel = bepaalUitgang(data);
+
+  uitgang = new THREE.Group();
+
+  const exitMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.65, 1.4, 0.65),
+    uitgangMateriaal
+  );
+
+  exitMesh.position.y = 0.7;
+  uitgang.add(exitMesh);
+
+  const exitLicht = new THREE.PointLight(0x00ff55, 2, 4);
+  exitLicht.position.y = 1.2;
+  uitgang.add(exitLicht);
+
+  uitgang.position.set(exitTegel.x + 0.5, 0, exitTegel.y + 0.5);
+  wereld.add(uitgang);
+
+  /* Speler */
+  const ps = pixelNaarWereld(data.spelerStart);
+  speler.position.set(ps.x, 0, ps.z);
+
+  /* Monster */
+  const ms = pixelNaarWereld(data.monsterStart);
+  monster = new THREE.Group();
+
+  const lichaam = new THREE.Mesh(
+    new THREE.SphereGeometry(0.35, 16, 12),
+    new THREE.MeshStandardMaterial({
+      color: 0x050505,
+      roughness: 1
+    })
+  );
+
+  lichaam.position.y = 0.5;
+  lichaam.scale.set(1, 1.25, 1.15);
+  lichaam.castShadow = true;
+  monster.add(lichaam);
+
+  const hoofd = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0x080808 })
+  );
+
+  hoofd.position.set(0, 0.95, -0.05);
+  monster.add(hoofd);
+
+  const oogMateriaal = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+
+  for (const zijde of [-1, 1]) {
+    const oog = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 8, 8),
+      oogMateriaal
+    );
+
+    oog.position.set(zijde * 0.09, 0.98, -0.24);
+    monster.add(oog);
+  }
+
+  monster.position.set(ms.x, 0, ms.z);
+  wereld.add(monster);
+
+  gameGestart = false;
+  gameEinde = false;
+  eindeSoort = "";
+  overgangBezig = false;
+  herstartTimer = 0;
+
+  resterendeTijd = speeltijd;
+  monsterPad = [];
+  monsterDoel = null;
+  monsterPadTimer = 0;
+
+  document.getElementById("levelText").textContent =
+    `Level: ${gekozenLevel}`;
+
+  document.getElementById("timeText").textContent =
+    `Tijd: ${resterendeTijd}`;
+
+  document.getElementById("gameText").textContent =
+    "Zoek de uitgang!";
+
+  verbergBericht();
+
+  /* Startpositie van het hoofd opnieuw bepalen */
+  camera.updateMatrixWorld(true);
+  const hoofdPos = hoofdWereldPositie();
+
+  if (spelerKanNaar(hoofdPos.x, hoofdPos.z)) {
+    laatsteVeiligeHoofdPositie = hoofdPos.clone();
+  }
+}
+
+/* =========================
+   MENU
+========================= */
+
+const levelSelect = document.getElementById("levelSelect");
+
+for (let i = 1; i <= 20; i++) {
+  const option = document.createElement("option");
+  option.value = i;
+  option.textContent = `Level ${i}`;
+  levelSelect.appendChild(option);
+}
+
+async function laadGekozenLevel() {
+  gekozenLevel = Number(levelSelect.value);
+  loopsnelheid = Number(document.getElementById("speed").value);
+  speeltijd = Math.max(
+    10,
+    Number(document.getElementById("timer").value) || 180
+  );
+
+  monsterModus = document.getElementById("monsterMode").value;
+
+  const laadKnop = document.getElementById("loadButton");
+  const vrKnop = document.getElementById("vrButton");
+
+  laadKnop.disabled = true;
+  vrKnop.disabled = true;
+  status(`Level ${gekozenLevel} laden...`);
+
+  try {
+    const data = await laadLevelBestand(gekozenLevel);
+    bouwWereld(data);
+    status(`Level ${gekozenLevel} geladen!`);
+    vrKnop.disabled = false;
+    document.getElementById("startButton").disabled = false;
+  } catch (error) {
+    console.error(error);
+    status(error.message);
+  } finally {
+    laadKnop.disabled = false;
+  }
+}
+
+document.getElementById("loadButton").addEventListener(
+  "click",
+  laadGekozenLevel
+);
+
+document.getElementById("monsterMode").addEventListener("change", e => {
+  monsterModus = e.target.value;
+  monsterPad = [];
+  monsterDoel = null;
+  monsterPadTimer = 0;
+});
+
+/* =========================
+   PATHFINDING
+========================= */
+
+function dichtstbijzijndeBeloopbareTegel(start) {
+  if (isBeloopbaar(start.x, start.y)) return start;
+
+  const queue = [start];
+  const bezocht = new Set();
+  const richtingen = [[1,0],[-1,0],[0,1],[0,-1]];
+
+  while (queue.length) {
+    const p = queue.shift();
+    const key = `${p.x},${p.y}`;
+
+    if (bezocht.has(key)) continue;
+    bezocht.add(key);
+
+    if (isBeloopbaar(p.x, p.y)) return p;
+
+    for (const [dx, dy] of richtingen) {
+      const volgende = { x: p.x + dx, y: p.y + dy };
+
+      if (
+        positieInWereld(volgende.x, volgende.y) &&
+        !bezocht.has(`${volgende.x},${volgende.y}`)
+      ) {
+        queue.push(volgende);
+      }
+    }
+  }
+
+  return null;
+}
+
+function zoekPad(start, doel) {
+  start = dichtstbijzijndeBeloopbareTegel(start);
+  doel = dichtstbijzijndeBeloopbareTegel(doel);
+
+  if (!start || !doel) return [];
+
+  const queue = [start];
+  const vorige = new Map();
+  const key = p => `${p.x},${p.y}`;
+
+  vorige.set(key(start), null);
+
+  const richtingen = [[1,0],[-1,0],[0,1],[0,-1]];
+  let gevonden = false;
+
+  while (queue.length) {
+    const huidig = queue.shift();
+
+    if (huidig.x === doel.x && huidig.y === doel.y) {
+      gevonden = true;
+      break;
+    }
+
+    for (const [dx, dy] of richtingen) {
+      const volgende = {
+        x: huidig.x + dx,
+        y: huidig.y + dy
+      };
+
+      const k = key(volgende);
+
+      if (vorige.has(k) || !isBeloopbaar(volgende.x, volgende.y)) {
+        continue;
+      }
+
+      vorige.set(k, huidig);
+      queue.push(volgende);
+    }
+  }
+
+  if (!gevonden) return [];
+
+  const pad = [];
+  let huidig = doel;
+
+  while (huidig) {
+    pad.unshift(huidig);
+    huidig = vorige.get(key(huidig));
+  }
+
+  return pad;
+}
+
+function willekeurigDoel() {
+  const start = dichtstbijzijndeBeloopbareTegel(
+    tegelVanWereld(monster.position.x, monster.position.z)
+  );
+
+  if (!start) return null;
+
+  const kandidaten = [];
+  const queue = [start];
+  const bezocht = new Set();
+  const richtingen = [[1,0],[-1,0],[0,1],[0,-1]];
+
+  while (queue.length) {
+    const p = queue.shift();
+    const key = `${p.x},${p.y}`;
+
+    if (bezocht.has(key)) continue;
+    bezocht.add(key);
+    kandidaten.push(p);
+
+    for (const [dx, dy] of richtingen) {
+      const volgende = { x: p.x + dx, y: p.y + dy };
+
+      if (
+        !bezocht.has(`${volgende.x},${volgende.y}`) &&
+        isBeloopbaar(volgende.x, volgende.y)
+      ) {
+        queue.push(volgende);
+      }
+    }
+  }
+
+  if (kandidaten.length <= 1) return start;
+
+  /* Kies een willekeurige bereikbare tegel, niet de huidige */
+  const opties = kandidaten.filter(p =>
+    p.x !== start.x || p.y !== start.y
+  );
+
+  return opties[Math.floor(Math.random() * opties.length)] || start;
+}
+
+function vernieuwMonsterPad() {
+  const mt = tegelVanWereld(monster.position.x, monster.position.z);
+
+  if (monsterModus === "volgen") {
+    const hoofd = hoofdWereldPositie();
+    const doel = tegelVanWereld(hoofd.x, hoofd.z);
+
+    monsterDoel = doel;
+    monsterPad = zoekPad(mt, doel);
+  } else {
+    if (!monsterDoel ||
+        (Math.abs(monster.position.x - (monsterDoel.x + 0.5)) < 0.15 &&
+         Math.abs(monster.position.z - (monsterDoel.y + 0.5)) < 0.15)) {
+      monsterDoel = willekeurigDoel();
+    }
+
+    if (monsterDoel) {
+      monsterPad = zoekPad(mt, monsterDoel);
+    } else {
+      monsterPad = [];
+    }
+  }
+
+  monsterPadTimer = monsterModus === "volgen" ? 0.45 : 1.0;
+}
+
+function beweegMonster(delta) {
+  if (!monster || !gameGestart || gameEinde) return;
+
+  monsterPadTimer -= delta;
+
+  if (monsterPadTimer <= 0) {
+    vernieuwMonsterPad();
+  }
+
+  if (monsterPad.length < 2) return;
+
+  const volgende = monsterPad[1];
+  const doelX = volgende.x + 0.5;
+  const doelZ = volgende.y + 0.5;
+
+  const dx = doelX - monster.position.x;
+  const dz = doelZ - monster.position.z;
+  const afstand = Math.hypot(dx, dz);
+
+  if (afstand > 0.04) {
+    const stap = Math.min(afstand, MONSTER_SPEED * delta);
+
+    const nx = monster.position.x + dx / afstand * stap;
+    const nz = monster.position.z + dz / afstand * stap;
+
+    /* Extra controle: het monster mag nooit door een muur lopen */
+    if (!puntRaaktMuur(nx, nz, 0.2)) {
+      monster.position.x = nx;
+      monster.position.z = nz;
+    } else {
+      monsterPad = [];
+      monsterPadTimer = 0;
+    }
+
+    monster.rotation.y = Math.atan2(dx, dz);
+  }
+
+  monster.position.y = Math.sin(performance.now() * 0.006) * 0.04;
+}
+
+/* =========================
+   SPELERBEWEGING
+========================= */
+
+function beweegSpeler(x, z, delta) {
+  if (!gameGestart || gameEinde) return;
+
+  const lengte = Math.hypot(x, z);
+  if (lengte < 0.08) return;
+
+  x /= Math.max(1, lengte);
+  z /= Math.max(1, lengte);
+
+  const snelheid = loopsnelheid * delta;
+
+  const voorwaarts = new THREE.Vector3();
+  camera.getWorldDirection(voorwaarts);
+  voorwaarts.y = 0;
+  voorwaarts.normalize();
+
+  const rechts = new THREE.Vector3()
+    .crossVectors(voorwaarts, new THREE.Vector3(0, 1, 0))
+    .normalize();
+
+  const vx = voorwaarts.x * (-z) + rechts.x * x;
+  const vz = voorwaarts.z * (-z) + rechts.z * x;
+
+  /*
+    Beweeg de speelruimte, maar controleer de positie van het hoofd.
+    Hierdoor werkt de botsing ook wanneer de speler room-scale beweegt.
+  */
+  const hoofd = hoofdWereldPositie();
+
+  const nx = hoofd.x + vx * snelheid;
+  const nz = hoofd.z + vz * snelheid;
+
+  if (spelerKanNaar(nx, hoofd.z)) {
+    speler.position.x += vx * snelheid;
+  }
+
+  const hoofdNaX = hoofdWereldPositie();
+
+  if (spelerKanNaar(hoofdNaX.x, nz)) {
+    speler.position.z += vz * snelheid;
+  }
+
+  const nieuweHoofdPositie = hoofdWereldPositie();
+
+  if (spelerKanNaar(nieuweHoofdPositie.x, nieuweHoofdPositie.z)) {
+    laatsteVeiligeHoofdPositie = nieuweHoofdPositie.clone();
+  }
+}
+
+/* =========================
+   VR CONTROLLERS
+========================= */
+
+const linkerController = renderer.xr.getController(0);
+const rechterController = renderer.xr.getController(1);
+
+scene.add(linkerController);
+scene.add(rechterController);
+
+function controllerInput(delta) {
+  if (!renderer.xr.isPresenting) return;
+
+  const sessie = renderer.xr.getSession();
+  if (!sessie) return;
+
+  for (const bron of sessie.inputSources) {
+    if (!bron.gamepad) continue;
+
+    const assen = bron.gamepad.axes;
+
+    if (bron.handedness === "left") {
+      const x = assen.length >= 4 ? assen[2] : (assen[0] || 0);
+      const y = assen.length >= 4 ? assen[3] : (assen[1] || 0);
+      beweegSpeler(x, y, delta);
+    }
+
+    if (bron.handedness === "right") {
+      const draai = assen.length >= 4 ? assen[2] : (assen[0] || 0);
+
+      if (Math.abs(draai) < 0.55) {
+        vorigeDraai = 0;
+      } else if (vorigeDraai === 0) {
+        speler.rotation.y -= Math.sign(draai) * Math.PI / 6;
+        vorigeDraai = Math.sign(draai);
+      }
+    }
+  }
+}
+
+/* =========================
+   TOETSENBORDTEST
+========================= */
+
+const toetsen = {};
+
+window.addEventListener("keydown", e => {
+  toetsen[e.key.toLowerCase()] = true;
+});
+
+window.addEventListener("keyup", e => {
+  toetsen[e.key.toLowerCase()] = false;
+});
+
+function keyboardInput(delta) {
+  if (renderer.xr.isPresenting) return;
+
+  let x = 0;
+  let z = 0;
+
+  if (toetsen.w || toetsen.arrowup) z -= 1;
+  if (toetsen.s || toetsen.arrowdown) z += 1;
+  if (toetsen.a || toetsen.arrowleft) x -= 1;
+  if (toetsen.d || toetsen.arrowright) x += 1;
+
+  beweegSpeler(x, z, delta);
+
+  if (toetsen.q) speler.rotation.y += delta * 1.5;
+  if (toetsen.e) speler.rotation.y -= delta * 1.5;
+}
+
+/* =========================
+   WINNEN / VERLIEZEN
+========================= */
+
+function startEinde(soort, uitleg) {
+  if (gameEinde) return;
+
+  gameEinde = true;
+  gameGestart = false;
+  eindeSoort = soort;
+  herstartTimer = EINDE_DUUR;
+
+  if (soort === "gewonnen") {
+    toonBericht("JE HEBT GEWONNEN!", uitleg);
+    document.getElementById("gameText").textContent = "Level gehaald!";
+  } else {
+    toonBericht("GAME OVER!", uitleg);
+    document.getElementById("gameText").textContent = "De kip heeft je gevonden!";
+  }
+
+  tekenVRBericht(
+    soort === "gewonnen" ? "JE HEBT GEWONNEN!" : "GAME OVER!",
+    uitleg,
+    herstartTimer
+  );
+
+  vrBericht.visible = true;
+}
+
+function winSpel(reden) {
+  startEinde("gewonnen", reden);
+}
+
+function verliesSpel() {
+  startEinde("verloren", "De kip heeft je gevonden!");
+}
+
+function controleerSpel(delta) {
+  if (!gameGestart || gameEinde) return;
+
+  resterendeTijd -= delta;
+
+  document.getElementById("timeText").textContent =
+    `Tijd: ${Math.max(0, Math.ceil(resterendeTijd))}`;
+
+  if (resterendeTijd <= 0) {
+    winSpel("De tijd is voorbij! Je hebt gewonnen.");
+    return;
+  }
+
+  /* Hoofdpositie gebruiken voor de uitgang */
+  const hoofd = hoofdWereldPositie();
+
+  if (uitgang) {
+    const afstandUitgang = Math.hypot(
+      hoofd.x - uitgang.position.x,
+      hoofd.z - uitgang.position.z
+    );
+
+    if (afstandUitgang < 0.65) {
+      winSpel("Je hebt de uitgang bereikt!");
+      return;
+    }
+  }
+
+  /* Hoofdpositie gebruiken voor game-over */
+  if (monster) {
+    const afstandMonster = Math.hypot(
+      hoofd.x - monster.position.x,
+      hoofd.z - monster.position.z
+    );
+
+    if (afstandMonster < 0.6) {
+      verliesSpel();
+    }
+  }
+}
+
+/* =========================
+   AUTOMATISCH VERDERGAAN
+========================= */
+
+async function herstartHuidigLevel() {
+  try {
+    bouwWereld(levelData);
+    resterendeTijd = speeltijd;
+    gameEinde = false;
+    gameGestart = true;
+    eindeSoort = "";
+    vrBericht.visible = false;
+    verbergBericht();
+  } catch (error) {
+    console.error(error);
+    status("Level opnieuw starten mislukt: " + error.message);
+  }
+}
+
+async function laadVolgendLevel() {
+  let volgendLevel = gekozenLevel + 1;
+
+  /* Na level 20 terug naar level 1 */
+  if (volgendLevel > 20) volgendLevel = 1;
+
+  try {
+    let data;
+
+    try {
+      data = await laadLevelBestand(volgendLevel);
+    } catch (error) {
+      /*
+        Bestaat het volgende level niet, probeer level 1.
+        Dit voorkomt dat het spel vastloopt aan het einde.
+      */
+      if (volgendLevel !== 1) {
+        status(`Level ${volgendLevel} bestaat niet. Terug naar level 1...`);
+        volgendLevel = 1;
+        data = await laadLevelBestand(1);
+      } else {
+        throw error;
+      }
+    }
+
+    gekozenLevel = volgendLevel;
+    levelSelect.value = String(gekozenLevel);
+    if(roomChannel && isHost) sendRoomEvent("level-change",{level:gekozenLevel});
+
+    bouwWereld(data);
+
+    resterendeTijd = speeltijd;
+    gameEinde = false;
+    gameGestart = true;
+    eindeSoort = "";
+
+    document.getElementById("levelText").textContent =
+      `Level: ${gekozenLevel}`;
+
+    document.getElementById("gameText").textContent =
+      "Zoek de uitgang!";
+
+    vrBericht.visible = false;
+    verbergBericht();
+
+  } catch (error) {
+    console.error(error);
+    status("Volgend level laden mislukt: " + error.message);
+    gameGestart = false;
+    gameEinde = false;
+    vrBericht.visible = false;
+    document.getElementById("menu").style.display = "flex";
+  }
+}
+
+function updateHerstart(delta) {
+  if (!gameEinde || overgangBezig) return;
+
+  herstartTimer -= delta;
+
+  tekenVRBericht(
+    eindeSoort === "gewonnen" ? "JE HEBT GEWONNEN!" : "GAME OVER!",
+    eindeSoort === "gewonnen"
+      ? "Je hebt het level gehaald!"
+      : "De kip heeft je gevonden!",
+    herstartTimer
+  );
+
+  if (herstartTimer <= 0) {
+    overgangBezig = true;
+
+    if (eindeSoort === "gewonnen") {
+      laadVolgendLevel();
+    } else {
+      herstartHuidigLevel();
+    }
+  }
+}
+
+/* =========================
+   VR STARTEN
+========================= */
+
+async function startVR() {
+  if (!levelData) {
+    status("Laad eerst een level.");
+    return;
+  }
+
+  if (!navigator.xr) {
+    status("WebXR wordt niet ondersteund.");
+    return;
+  }
+
+  try {
+    const beschikbaar =
+      await navigator.xr.isSessionSupported("immersive-vr");
+
+    if (!beschikbaar) {
+      status("VR wordt niet ondersteund op dit apparaat.");
+      return;
+    }
+
+    const sessie = await navigator.xr.requestSession("immersive-vr", {
+      optionalFeatures: ["local-floor", "bounded-floor"]
+    });
+
+    await renderer.xr.setSession(sessie);
+
+    document.getElementById("menu").style.display = "none";
+    document.getElementById("hud").style.display = "block";
+
+    resterendeTijd = speeltijd;
+    gameEinde = false;
+    gameGestart = true;
+    overgangBezig = false;
+    eindeSoort = "";
+
+    verbergBericht();
+
+    const hoofd = hoofdWereldPositie();
+
+    if (spelerKanNaar(hoofd.x, hoofd.z)) {
+      laatsteVeiligeHoofdPositie = hoofd.clone();
+    }
+
+    sessie.addEventListener("end", () => {
+      document.getElementById("menu").style.display = "flex";
+      document.getElementById("hud").style.display = "none";
+      mobileControls.classList.remove("active");
+
+      gameGestart = false;
+      gameEinde = false;
+      vrBericht.visible = false;
+      verbergBericht();
+    });
+
+  } catch (error) {
+    console.error(error);
+    status("VR starten mislukt: " + error.message);
+  }
+}
+
+document.getElementById("vrButton").addEventListener("click", startVR);
+
+/* =========================
+   HOOFDLOOP
+========================= */
+
+renderer.setAnimationLoop(() => {
+  const delta = Math.min(klok.getDelta(), 0.05);
+
+  if (gameGestart) {
+    controllerInput(delta);
+    keyboardInput(delta);
+    mobileInput(delta);
+
+    /*
+      Na de controllerbeweging controleren we de echte
+      hoofdpositie. Dit vangt ook fysieke room-scale stappen op.
+    */
+    controleerHoofdBotsing();
+
+    if(!roomChannel || isHost) beweegMonster(delta);
+    controleerSpel(delta);
+    if(roomChannel){
+      syncElapsed += delta;
+      if(syncElapsed >= 0.10){
+        syncElapsed=0;
+        sendRoomEvent("player-state",{id:playerId,name:(playerNameEl.value||"Speler").slice(0,18),x:speler.position.x,y:speler.position.y,z:speler.position.z,yaw:speler.rotation.y});
+        if(isHost && monster) sendRoomEvent("host-state",{monster:{x:monster.position.x,z:monster.position.z},time:resterendeTijd});
+      }
+    }
+  }
+
+  updateHerstart(delta);
+
+  renderer.render(scene, camera);
+});
+
+/* Scherm aanpassen */
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+
+/* =========================
+   PC- EN MOBIELBESTURING
+========================= */
+let cameraPitch = 0;
+const canvas = renderer.domElement;
+canvas.addEventListener("click", () => {
+  if (gameGestart && !renderer.xr.isPresenting && matchMedia("(pointer:fine)").matches) {
+    canvas.requestPointerLock?.();
+  }
+});
+document.addEventListener("mousemove", e => {
+  if (document.pointerLockElement !== canvas || !gameGestart) return;
+  speler.rotation.y -= e.movementX * 0.0025;
+  cameraPitch = Math.max(-1.35, Math.min(1.35, cameraPitch - e.movementY * 0.002));
+  camera.rotation.x = cameraPitch;
+});
+
+const mobileControls = document.getElementById("mobileControls");
+const stickBase = document.getElementById("stickBase");
+const stickKnob = document.getElementById("stickKnob");
+let stickPointer = null, stickX = 0, stickY = 0;
+let lookPointer = null, lookX = 0, lookY = 0;
+function resetStick() {
+  stickX = 0; stickY = 0; stickPointer = null;
+  stickKnob.style.transform = "translate(0px,0px)";
+}
+stickBase.addEventListener("pointerdown", e => {
+  e.preventDefault(); stickPointer = e.pointerId; stickBase.setPointerCapture(e.pointerId);
+  updateStick(e);
+});
+stickBase.addEventListener("pointermove", e => {
+  if (e.pointerId === stickPointer) updateStick(e);
+});
+stickBase.addEventListener("pointerup", e => { if(e.pointerId===stickPointer) resetStick(); });
+stickBase.addEventListener("pointercancel", resetStick);
+function updateStick(e) {
+  const r = stickBase.getBoundingClientRect();
+  let dx = e.clientX - (r.left+r.width/2), dy = e.clientY - (r.top+r.height/2);
+  const max = 42, len = Math.hypot(dx,dy);
+  if(len>max){dx=dx/len*max;dy=dy/len*max;}
+  stickX=dx/max; stickY=dy/max;
+  stickKnob.style.transform=`translate(${dx}px,${dy}px)`;
+}
+mobileControls.addEventListener("pointerdown", e => {
+  if(e.target===stickBase || stickBase.contains(e.target)) return;
+  if(e.clientX < innerWidth*0.42 || lookPointer!==null) return;
+  lookPointer=e.pointerId; lookX=e.clientX; lookY=e.clientY;
+  mobileControls.setPointerCapture?.(e.pointerId);
+});
+mobileControls.addEventListener("pointermove", e => {
+  if(e.pointerId!==lookPointer || !gameGestart) return;
+  const dx=e.clientX-lookX, dy=e.clientY-lookY;
+  speler.rotation.y -= dx*0.006;
+  cameraPitch=Math.max(-1.35,Math.min(1.35,cameraPitch-dy*0.004));
+  camera.rotation.x=cameraPitch;
+  lookX=e.clientX; lookY=e.clientY;
+});
+function stopLook(e){if(e.pointerId===lookPointer)lookPointer=null;}
+mobileControls.addEventListener("pointerup",stopLook);
+mobileControls.addEventListener("pointercancel",stopLook);
+
+function mobileInput(delta) {
+  if(!gameGestart || renderer.xr.isPresenting) return;
+  if(Math.abs(stickX)+Math.abs(stickY)>0.08) beweegSpeler(stickX,stickY,delta);
+}
+function startDesktopGame() {
+  if(!levelData){status("Laad eerst een level.");return;}
+  gameEinde=false; gameGestart=true; eindeSoort=""; overgangBezig=false;
+  resterendeTijd=speeltijd; cameraPitch=0; camera.rotation.x=0;
+  document.getElementById("menu").style.display="none";
+  document.getElementById("hud").style.display="block";
+  mobileControls.classList.toggle("active", matchMedia("(pointer:coarse)").matches);
+  document.getElementById("startButton").blur();
+  if(isHost) sendRoomEvent("game-start", {level:gekozenLevel, speed:loopsnelheid, timer:speeltijd, monsterMode:monsterModus});
+}
+document.getElementById("startButton").addEventListener("click", startDesktopGame);
+
+/* =========================
+   SUPABASE MULTIPLAYER
+   GitHub Pages host de game; Supabase Realtime verzorgt kamers.
+========================= */
+let supabaseClient=null, roomChannel=null, roomCodeActive="", playerId=crypto.randomUUID?.() || String(Math.random()).slice(2);
+let isHost=false, remotePlayers=new Map(), syncElapsed=0, lastHostState=0;
+const playerNameEl=document.getElementById("playerName");
+const roomCodeEl=document.getElementById("roomCode");
+const playerCountEl=document.getElementById("playerCount");
+function multiplayerReady(){
+  return SUPABASE_URL && SUPABASE_ANON_KEY &&
+    !SUPABASE_URL.includes("VUL_HIER") && !SUPABASE_ANON_KEY.includes("VUL_HIER");
+}
+if(multiplayerReady()) supabaseClient=createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+function setRoomStatus(t){playerCountEl.textContent=t;}
+function makeRemoteAvatar(id,name){
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.CapsuleGeometry(0.22,0.7,4,8),new THREE.MeshStandardMaterial({color:0x42a5f5}));
+  body.position.y=0.65; g.add(body);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.18,12,10),new THREE.MeshStandardMaterial({color:0xffd6b0}));
+  head.position.y=1.18;g.add(head);
+  const tagCanvas=document.createElement("canvas");tagCanvas.width=512;tagCanvas.height=128;
+  const ctx=tagCanvas.getContext("2d");ctx.fillStyle="#fff";ctx.font="bold 48px Arial";ctx.textAlign="center";ctx.fillText(String(name||"Speler").slice(0,18),256,80);
+  const tex=new THREE.CanvasTexture(tagCanvas);
+  const label=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true}));
+  label.scale.set(1.5,.38,1);label.position.y=1.65;g.add(label);
+  scene.add(g);remotePlayers.set(id,g);return g;
+}
+function updateRemotePlayer(p){
+  if(!p || p.id===playerId || !Number.isFinite(p.x) || !Number.isFinite(p.z))return;
+  const g=remotePlayers.get(p.id)||makeRemoteAvatar(p.id,p.name);
+  g.position.set(p.x,0,p.z);g.rotation.y=Number(p.yaw)||0;
+}
+function removeRemotePlayer(id){
+  const g=remotePlayers.get(id);if(g){scene.remove(g);g.traverse(o=>{o.geometry?.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose();}});remotePlayers.delete(id);}
+}
+async function connectRoom(code,host){
+  if(!supabaseClient){setRoomStatus("Vul eerst je Supabase URL en anon key in config.js in.");return;}
+  if(roomChannel) await supabaseClient.removeChannel(roomChannel);
+  roomCodeActive=code.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,8);
+  if(roomCodeActive.length<4){setRoomStatus("Gebruik een kamer code van minimaal 4 tekens.");return;}
+  isHost=host;roomCodeEl.value=roomCodeActive;
+  roomChannel=supabaseClient.channel("horror-kip-room:"+roomCodeActive,{config:{broadcast:{self:false},presence:{key:playerId}}});
+  roomChannel.on("broadcast",{event:"player-state"},({payload})=>updateRemotePlayer(payload));
+  roomChannel.on("broadcast",{event:"host-state"},({payload})=>{
+    if(!isHost && monster && payload?.monster){monster.position.set(payload.monster.x,0,payload.monster.z);}
+    if(!isHost && Number.isFinite(payload?.time)){resterendeTijd=payload.time;document.getElementById("timeText").textContent="Tijd: "+Math.ceil(resterendeTijd);}
+  });
+  roomChannel.on("broadcast",{event:"game-start"},async({payload})=>{
+    if(isHost)return;
+    gekozenLevel=Number(payload.level)||1;loopsnelheid=Number(payload.speed)||4;speeltijd=Number(payload.timer)||180;monsterModus=payload.monsterMode||"volgen";
+    levelSelect.value=String(gekozenLevel);
+    try{const d=await laadLevelBestand(gekozenLevel);bouwWereld(d);startDesktopGameLocal();}
+    catch(e){setRoomStatus("Level kon niet worden geladen: "+e.message);}
+  });
+  roomChannel.on("broadcast",{event:"level-change"},async({payload})=>{
+    if(isHost)return;gekozenLevel=Number(payload.level)||1;levelSelect.value=String(gekozenLevel);
+    try{const d=await laadLevelBestand(gekozenLevel);bouwWereld(d);startDesktopGameLocal();}catch(e){setRoomStatus(e.message);}
+  });
+  roomChannel.on("presence",{event:"sync"},()=>refreshPresence());
+  roomChannel.on("presence",{event:"join"},()=>refreshPresence());
+  roomChannel.on("presence",{event:"leave"},()=>refreshPresence());
+  const result=await roomChannel.subscribe(async state=>{
+    if(state==="SUBSCRIBED"){
+      await roomChannel.track({id:playerId,name:(playerNameEl.value||"Speler").slice(0,18),host:isHost,joinedAt:Date.now()});
+      setRoomStatus("Kamer "+roomCodeActive+" • verbonden");
+      document.getElementById("startButton").disabled=false;
+    } else if(state==="CHANNEL_ERROR" || state==="TIMED_OUT"){
+      setRoomStatus("Verbinden mislukt. Controleer Supabase-instellingen.");
+    }
+  });
+}
+function refreshPresence(){
+  if(!roomChannel)return;
+  const state=roomChannel.presenceState();let count=0;
+  for(const key of Object.keys(state)){
+    for(const entry of state[key]||[]){count++;if(entry.id!==playerId){/* presence names listed in count */}}
+  }
+  setRoomStatus("Kamer "+roomCodeActive+" • "+count+" speler(s)"+(isHost?" • jij bent host":""));
+}
+async function sendRoomEvent(event,payload){
+  if(roomChannel) await roomChannel.send({type:"broadcast",event,payload});
+}
+document.getElementById("createRoomButton").addEventListener("click",()=>{
+  const code=Math.random().toString(36).slice(2,8).toUpperCase();
+  connectRoom(code,true);
+});
+document.getElementById("joinRoomButton").addEventListener("click",()=>{
+  connectRoom(roomCodeEl.value,false);
+});
+function startDesktopGameLocal(){
+  gameEinde=false;gameGestart=true;eindeSoort="";overgangBezig=false;resterendeTijd=speeltijd;
+  document.getElementById("menu").style.display="none";document.getElementById("hud").style.display="block";
+  mobileControls.classList.toggle("active",matchMedia("(pointer:coarse)").matches);
+}
+
+/* Eerste level laden */
+laadGekozenLevel();
+
+</script>
+</body>
+</html>
