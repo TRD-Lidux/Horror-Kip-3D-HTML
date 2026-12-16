@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="nl">
 <head>
@@ -23,7 +22,6 @@ button:disabled{opacity:.4;cursor:not-allowed}
 #message span{display:block;font-size:17px;color:#ddd;margin-top:15px}
 .small{font-size:12px;color:#888}
 label{display:block;margin-top:14px;color:#ddd}
-
 #roomBox{margin-top:14px;padding-top:12px;border-top:1px solid #444}
 #roomCode{letter-spacing:2px;text-transform:uppercase;text-align:center}
 #startButton{background:#176b35}
@@ -34,7 +32,6 @@ label{display:block;margin-top:14px;color:#ddd}
 #playerCount{font-size:12px;color:#9bd6a7;margin-top:8px}
 canvas{display:block}
 @media (pointer:coarse){#mobileControls.active{display:block}}
-
 </style>
 
 <script type="importmap">
@@ -71,13 +68,17 @@ canvas{display:block}
     <button id="loadButton">Laad level</button>
     <button id="startButton" disabled>Start spel (pc / mobiel)</button>
     <button id="vrButton" disabled>Start VR</button>
+
     <div id="roomBox">
       <label for="playerName">Spelersnaam</label>
       <input id="playerName" maxlength="18" placeholder="Jouw naam" value="Speler">
+
       <label for="roomCode">Kamercode</label>
       <input id="roomCode" maxlength="8" placeholder="Bijv. KIP123">
+
       <button id="createRoomButton">Maak multiplayerkamer</button>
       <button id="joinRoomButton">Join kamer</button>
+
       <div id="playerCount">Nog niet verbonden met multiplayer.</div>
       <p class="small">Multiplayer vereist Supabase. VR-multiplayer is nog niet ondersteund; kamers werken met pc en mobiel.</p>
     </div>
@@ -98,8 +99,11 @@ canvas{display:block}
 </div>
 
 <div id="message"></div>
+
 <div id="mobileControls">
-  <div id="stickBase"><div id="stickKnob"></div></div>
+  <div id="stickBase">
+    <div id="stickKnob"></div>
+  </div>
   <div id="lookHint">Sleep rechts om rond te kijken</div>
 </div>
 
@@ -142,7 +146,6 @@ let monsterPadTimer = 0;
 let monsterDoel = null;
 let vorigeDraai = 0;
 
-/* Laatste veilige positie van het hoofd */
 let laatsteVeiligeHoofdPositie = null;
 
 const klok = new THREE.Clock();
@@ -191,13 +194,14 @@ scene.add(maanlicht);
 const flashlight = new THREE.SpotLight(
   0xffffff, 8, 18, Math.PI / 7, 0.45, 1.2
 );
+
 flashlight.castShadow = true;
 flashlight.position.set(0, 0, 0);
 flashlight.target.position.set(0, 0, -1);
 camera.add(flashlight);
 camera.add(flashlight.target);
 
-/* VR-scherm dat aan de camera vastzit */
+/* VR-bericht */
 
 const berichtCanvas = document.createElement("canvas");
 berichtCanvas.width = 1024;
@@ -229,12 +233,16 @@ function tekenVRBericht(titel, uitleg, seconden) {
   berichtContext.fillStyle = "rgba(0,0,0,0.88)";
   berichtContext.fillRect(0, 0, 1024, 512);
 
-  berichtContext.strokeStyle = eindeSoort === "gewonnen" ? "#16cc55" : "#cc2222";
+  berichtContext.strokeStyle =
+    eindeSoort === "gewonnen" ? "#16cc55" : "#cc2222";
+
   berichtContext.lineWidth = 10;
   berichtContext.strokeRect(8, 8, 1008, 496);
 
   berichtContext.textAlign = "center";
-  berichtContext.fillStyle = eindeSoort === "gewonnen" ? "#44ff77" : "#ff4444";
+  berichtContext.fillStyle =
+    eindeSoort === "gewonnen" ? "#44ff77" : "#ff4444";
+
   berichtContext.font = "bold 64px Arial";
   berichtContext.fillText(titel, 512, 190);
 
@@ -244,6 +252,7 @@ function tekenVRBericht(titel, uitleg, seconden) {
 
   berichtContext.fillStyle = "#ffdd66";
   berichtContext.font = "bold 42px Arial";
+
   berichtContext.fillText(
     `Verder over ${Math.max(0, Math.ceil(seconden))} seconden`,
     512,
@@ -361,10 +370,6 @@ function spelerKanNaar(x, z) {
   return !puntRaaktMuur(x, z, PLAYER_RADIUS);
 }
 
-/*
-  Haal de echte wereldpositie van de VR-camera op.
-  Dit is de positie van het hoofd, inclusief room-scale beweging.
-*/
 function hoofdWereldPositie() {
   camera.updateMatrixWorld(true);
   const positie = new THREE.Vector3();
@@ -372,10 +377,6 @@ function hoofdWereldPositie() {
   return positie;
 }
 
-/*
-  Als je fysiek met je hoofd een muur in beweegt,
-  verschuift het speelveld terug naar de laatste veilige positie.
-*/
 function controleerHoofdBotsing() {
   if (!levelData || !renderer.xr.isPresenting) return;
 
@@ -414,10 +415,6 @@ function bepaalUitgang(data) {
     };
   }
 
-  /*
-    In sommige levels bevat beloopbaar tegelcoördinaten
-    in plaats van pixelcoördinaten.
-  */
   if (Array.isArray(data.beloopbaar) && data.beloopbaar.length) {
     const start = pixelNaarWereld(data.spelerStart);
 
@@ -431,8 +428,10 @@ function bepaalUitgang(data) {
       .sort((a, b) => {
         const da = (Number(a.x) - start.x) ** 2 +
                    (Number(a.y) - start.z) ** 2;
+
         const db = (Number(b.x) - start.x) ** 2 +
                    (Number(b.y) - start.z) ** 2;
+
         return db - da;
       });
 
@@ -444,7 +443,6 @@ function bepaalUitgang(data) {
     }
   }
 
-  /* Anders: verste bereikbare tegel zoeken */
   const start = pixelNaarWereld(data.spelerStart);
 
   const begin = {
@@ -523,9 +521,7 @@ async function laadLevelBestand(nummer) {
   const response = await fetch(url, { cache: "no-store" });
 
   if (response.status === 404) {
-    throw new Error(
-      `level${nummer}.json bestaat niet.`
-    );
+    throw new Error(`level${nummer}.json bestaat niet.`);
   }
 
   if (!response.ok) {
@@ -577,7 +573,6 @@ function bouwWereld(data) {
   levelBreedte = Number(data.breedte);
   levelHoogte = Number(data.hoogte);
 
-  /* Vloer */
   const vloer = new THREE.Mesh(
     new THREE.PlaneGeometry(levelBreedte, levelHoogte),
     vloerMateriaal
@@ -588,7 +583,6 @@ function bouwWereld(data) {
   vloer.receiveShadow = true;
   wereld.add(vloer);
 
-  /* Dak */
   const dak = new THREE.Mesh(
     new THREE.PlaneGeometry(levelBreedte, levelHoogte),
     dakMateriaal
@@ -598,7 +592,6 @@ function bouwWereld(data) {
   dak.position.set(levelBreedte / 2, WALL_HEIGHT, levelHoogte / 2);
   wereld.add(dak);
 
-  /* Muren: JSON gebruikt pixels */
   for (const m of data.muren) {
     const x = Number(m.x) / TILE;
     const z = Number(m.y) / TILE;
@@ -622,7 +615,6 @@ function bouwWereld(data) {
     wereld.add(mesh);
   }
 
-  /* Uitgang */
   const exitTegel = bepaalUitgang(data);
 
   uitgang = new THREE.Group();
@@ -642,11 +634,9 @@ function bouwWereld(data) {
   uitgang.position.set(exitTegel.x + 0.5, 0, exitTegel.y + 0.5);
   wereld.add(uitgang);
 
-  /* Speler */
   const ps = pixelNaarWereld(data.spelerStart);
   speler.position.set(ps.x, 0, ps.z);
 
-  /* Monster */
   const ms = pixelNaarWereld(data.monsterStart);
   monster = new THREE.Group();
 
@@ -708,7 +698,6 @@ function bouwWereld(data) {
 
   verbergBericht();
 
-  /* Startpositie van het hoofd opnieuw bepalen */
   camera.updateMatrixWorld(true);
   const hoofdPos = hoofdWereldPositie();
 
@@ -733,6 +722,7 @@ for (let i = 1; i <= 20; i++) {
 async function laadGekozenLevel() {
   gekozenLevel = Number(levelSelect.value);
   loopsnelheid = Number(document.getElementById("speed").value);
+
   speeltijd = Math.max(
     10,
     Number(document.getElementById("timer").value) || 180
@@ -745,12 +735,15 @@ async function laadGekozenLevel() {
 
   laadKnop.disabled = true;
   vrKnop.disabled = true;
+
   status(`Level ${gekozenLevel} laden...`);
 
   try {
     const data = await laadLevelBestand(gekozenLevel);
     bouwWereld(data);
+
     status(`Level ${gekozenLevel} geladen!`);
+
     vrKnop.disabled = false;
     document.getElementById("startButton").disabled = false;
   } catch (error) {
@@ -895,7 +888,6 @@ function willekeurigDoel() {
 
   if (kandidaten.length <= 1) return start;
 
-  /* Kies een willekeurige bereikbare tegel, niet de huidige */
   const opties = kandidaten.filter(p =>
     p.x !== start.x || p.y !== start.y
   );
@@ -954,7 +946,6 @@ function beweegMonster(delta) {
     const nx = monster.position.x + dx / afstand * stap;
     const nz = monster.position.z + dz / afstand * stap;
 
-    /* Extra controle: het monster mag nooit door een muur lopen */
     if (!puntRaaktMuur(nx, nz, 0.2)) {
       monster.position.x = nx;
       monster.position.z = nz;
@@ -996,10 +987,6 @@ function beweegSpeler(x, z, delta) {
   const vx = voorwaarts.x * (-z) + rechts.x * x;
   const vz = voorwaarts.z * (-z) + rechts.z * x;
 
-  /*
-    Beweeg de speelruimte, maar controleer de positie van het hoofd.
-    Hierdoor werkt de botsing ook wanneer de speler room-scale beweegt.
-  */
   const hoofd = hoofdWereldPositie();
 
   const nx = hoofd.x + vx * snelheid;
@@ -1063,7 +1050,7 @@ function controllerInput(delta) {
 }
 
 /* =========================
-   TOETSENBORDTEST
+   TOETSENBORD
 ========================= */
 
 const toetsen = {};
@@ -1136,7 +1123,6 @@ function verliesSpel() {
 
 function controleerSpel(delta) {
   if (!gameGestart || gameEinde) return;
-  // In multiplayer is de host leidend voor timer, uitgang en game-over.
   if (roomChannel && !isHost) return;
 
   resterendeTijd -= delta;
@@ -1149,7 +1135,6 @@ function controleerSpel(delta) {
     return;
   }
 
-  /* Hoofdpositie gebruiken voor de uitgang */
   const hoofd = hoofdWereldPositie();
 
   if (uitgang) {
@@ -1164,7 +1149,6 @@ function controleerSpel(delta) {
     }
   }
 
-  /* Hoofdpositie gebruiken voor game-over */
   if (monster) {
     const afstandMonster = Math.hypot(
       hoofd.x - monster.position.x,
@@ -1190,7 +1174,10 @@ async function herstartHuidigLevel() {
     eindeSoort = "";
     vrBericht.visible = false;
     verbergBericht();
-    if (roomChannel && isHost) sendRoomEvent("game-restart", { level: gekozenLevel });
+
+    if (roomChannel && isHost) {
+      sendRoomEvent("game-restart", { level: gekozenLevel });
+    }
   } catch (error) {
     console.error(error);
     status("Level opnieuw starten mislukt: " + error.message);
@@ -1200,7 +1187,6 @@ async function herstartHuidigLevel() {
 async function laadVolgendLevel() {
   let volgendLevel = gekozenLevel + 1;
 
-  /* Na level 20 terug naar level 1 */
   if (volgendLevel > 20) volgendLevel = 1;
 
   try {
@@ -1209,10 +1195,6 @@ async function laadVolgendLevel() {
     try {
       data = await laadLevelBestand(volgendLevel);
     } catch (error) {
-      /*
-        Bestaat het volgende level niet, probeer level 1.
-        Dit voorkomt dat het spel vastloopt aan het einde.
-      */
       if (volgendLevel !== 1) {
         status(`Level ${volgendLevel} bestaat niet. Terug naar level 1...`);
         volgendLevel = 1;
@@ -1224,7 +1206,10 @@ async function laadVolgendLevel() {
 
     gekozenLevel = volgendLevel;
     levelSelect.value = String(gekozenLevel);
-    if(roomChannel && isHost) sendRoomEvent("level-change",{level:gekozenLevel});
+
+    if (roomChannel && isHost) {
+      sendRoomEvent("level-change", { level: gekozenLevel });
+    }
 
     bouwWereld(data);
 
@@ -1343,6 +1328,644 @@ async function startVR() {
 document.getElementById("vrButton").addEventListener("click", startVR);
 
 /* =========================
+   PC- EN MOBIELBESTURING
+========================= */
+
+let cameraPitch = 0;
+const canvas = renderer.domElement;
+
+canvas.addEventListener("click", () => {
+  if (
+    gameGestart &&
+    !renderer.xr.isPresenting &&
+    matchMedia("(pointer:fine)").matches
+  ) {
+    canvas.requestPointerLock?.();
+  }
+});
+
+document.addEventListener("mousemove", e => {
+  if (document.pointerLockElement !== canvas || !gameGestart) return;
+
+  speler.rotation.y -= e.movementX * 0.0025;
+
+  cameraPitch = Math.max(
+    -1.35,
+    Math.min(1.35, cameraPitch - e.movementY * 0.002)
+  );
+
+  camera.rotation.x = cameraPitch;
+});
+
+const mobileControls = document.getElementById("mobileControls");
+const stickBase = document.getElementById("stickBase");
+const stickKnob = document.getElementById("stickKnob");
+
+let stickPointer = null;
+let stickX = 0;
+let stickY = 0;
+
+let lookPointer = null;
+let lookX = 0;
+let lookY = 0;
+
+function resetStick() {
+  stickX = 0;
+  stickY = 0;
+  stickPointer = null;
+  stickKnob.style.transform = "translate(0px,0px)";
+}
+
+stickBase.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  stickPointer = e.pointerId;
+  stickBase.setPointerCapture(e.pointerId);
+  updateStick(e);
+});
+
+stickBase.addEventListener("pointermove", e => {
+  if (e.pointerId === stickPointer) updateStick(e);
+});
+
+stickBase.addEventListener("pointerup", e => {
+  if (e.pointerId === stickPointer) resetStick();
+});
+
+stickBase.addEventListener("pointercancel", resetStick);
+
+function updateStick(e) {
+  const r = stickBase.getBoundingClientRect();
+
+  let dx = e.clientX - (r.left + r.width / 2);
+  let dy = e.clientY - (r.top + r.height / 2);
+
+  const max = 42;
+  const len = Math.hypot(dx, dy);
+
+  if (len > max) {
+    dx = dx / len * max;
+    dy = dy / len * max;
+  }
+
+  stickX = dx / max;
+  stickY = dy / max;
+
+  stickKnob.style.transform = `translate(${dx}px,${dy}px)`;
+}
+
+mobileControls.addEventListener("pointerdown", e => {
+  if (e.target === stickBase || stickBase.contains(e.target)) return;
+  if (e.clientX < innerWidth * 0.42 || lookPointer !== null) return;
+
+  lookPointer = e.pointerId;
+  lookX = e.clientX;
+  lookY = e.clientY;
+
+  mobileControls.setPointerCapture?.(e.pointerId);
+});
+
+mobileControls.addEventListener("pointermove", e => {
+  if (e.pointerId !== lookPointer || !gameGestart) return;
+
+  const dx = e.clientX - lookX;
+  const dy = e.clientY - lookY;
+
+  speler.rotation.y -= dx * 0.006;
+
+  cameraPitch = Math.max(
+    -1.35,
+    Math.min(1.35, cameraPitch - dy * 0.004)
+  );
+
+  camera.rotation.x = cameraPitch;
+
+  lookX = e.clientX;
+  lookY = e.clientY;
+});
+
+function stopLook(e) {
+  if (e.pointerId === lookPointer) lookPointer = null;
+}
+
+mobileControls.addEventListener("pointerup", stopLook);
+mobileControls.addEventListener("pointercancel", stopLook);
+
+function mobileInput(delta) {
+  if (!gameGestart || renderer.xr.isPresenting) return;
+
+  if (Math.abs(stickX) + Math.abs(stickY) > 0.08) {
+    beweegSpeler(stickX, stickY, delta);
+  }
+}
+
+function startDesktopGame() {
+  if (!levelData) {
+    status("Laad eerst een level.");
+    return;
+  }
+
+  gameEinde = false;
+  gameGestart = true;
+  eindeSoort = "";
+  overgangBezig = false;
+
+  resterendeTijd = speeltijd;
+  cameraPitch = 0;
+  camera.rotation.x = 0;
+
+  document.getElementById("menu").style.display = "none";
+  document.getElementById("hud").style.display = "block";
+
+  mobileControls.classList.toggle(
+    "active",
+    matchMedia("(pointer:coarse)").matches
+  );
+
+  document.getElementById("startButton").blur();
+
+  if (isHost) {
+    sendRoomEvent("game-start", {
+      level: gekozenLevel,
+      speed: loopsnelheid,
+      timer: speeltijd,
+      monsterMode: monsterModus
+    });
+  }
+}
+
+document.getElementById("startButton").addEventListener(
+  "click",
+  startDesktopGame
+);
+
+/* =========================
+   SUPABASE MULTIPLAYER
+========================= */
+
+let supabaseClient = null;
+let roomChannel = null;
+let roomCodeActive = "";
+
+let playerId = globalThis.crypto?.randomUUID
+  ? globalThis.crypto.randomUUID()
+  : String(Math.random()).slice(2);
+
+let isHost = false;
+let remotePlayers = new Map();
+let syncElapsed = 0;
+let lastHostState = 0;
+
+const playerNameEl = document.getElementById("playerName");
+const roomCodeEl = document.getElementById("roomCode");
+const playerCountEl = document.getElementById("playerCount");
+
+function multiplayerReady() {
+  return SUPABASE_URL &&
+    SUPABASE_ANON_KEY &&
+    !SUPABASE_URL.includes("VUL_HIER") &&
+    !SUPABASE_ANON_KEY.includes("VUL_HIER");
+}
+
+/*
+  BELANGRIJK:
+  Gebruik alleen de Supabase project-URL.
+  De Supabase SDK maakt zelf het juiste Realtime WebSocket-adres.
+  Verander endPoint of httpEndpoint niet handmatig.
+*/
+
+if (multiplayerReady()) {
+  try {
+    const projectUrl = new URL(SUPABASE_URL.trim());
+
+    if (projectUrl.protocol !== "https:") {
+      throw new Error("Gebruik de HTTPS-project-URL van Supabase.");
+    }
+
+    supabaseClient = createClient(
+      projectUrl.origin,
+      SUPABASE_ANON_KEY.trim()
+    );
+
+    console.info(
+      "[HORROR KIP] Supabase Realtime is ingesteld:",
+      projectUrl.origin
+    );
+
+  } catch (error) {
+    console.error("[HORROR KIP] Supabase-configuratie ongeldig:", error);
+    setRoomStatus("Supabase-configuratie ongeldig. Controleer config.js.");
+  }
+}
+
+function setRoomStatus(t) {
+  playerCountEl.textContent = t;
+}
+
+function makeRemoteAvatar(id, name) {
+  const g = new THREE.Group();
+
+  const body = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.22, 0.7, 4, 8),
+    new THREE.MeshStandardMaterial({ color: 0x42a5f5 })
+  );
+
+  body.position.y = 0.65;
+  g.add(body);
+
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.18, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xffd6b0 })
+  );
+
+  head.position.y = 1.18;
+  g.add(head);
+
+  const tagCanvas = document.createElement("canvas");
+  tagCanvas.width = 512;
+  tagCanvas.height = 128;
+
+  const ctx = tagCanvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 48px Arial";
+  ctx.textAlign = "center";
+  ctx.fillText(String(name || "Speler").slice(0, 18), 256, 80);
+
+  const tex = new THREE.CanvasTexture(tagCanvas);
+
+  const label = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true
+    })
+  );
+
+  label.scale.set(1.5, 0.38, 1);
+  label.position.y = 1.65;
+  g.add(label);
+
+  scene.add(g);
+  remotePlayers.set(id, g);
+
+  return g;
+}
+
+function updateRemotePlayer(p) {
+  if (
+    !p ||
+    p.id === playerId ||
+    !Number.isFinite(p.x) ||
+    !Number.isFinite(p.z)
+  ) return;
+
+  const g = remotePlayers.get(p.id) ||
+    makeRemoteAvatar(p.id, p.name);
+
+  g.position.set(p.x, 0, p.z);
+  g.rotation.y = Number(p.yaw) || 0;
+}
+
+function removeRemotePlayer(id) {
+  const g = remotePlayers.get(id);
+
+  if (g) {
+    scene.remove(g);
+
+    g.traverse(o => {
+      o.geometry?.dispose();
+
+      if (o.material) {
+        if (Array.isArray(o.material)) {
+          o.material.forEach(m => m.dispose());
+        } else {
+          o.material.dispose();
+        }
+      }
+    });
+
+    remotePlayers.delete(id);
+  }
+}
+
+async function connectRoom(code, host) {
+  if (!supabaseClient) {
+    setRoomStatus("Vul eerst je Supabase URL en anon key in config.js in.");
+    return;
+  }
+
+  if (roomChannel) {
+    await supabaseClient.removeChannel(roomChannel);
+    roomChannel = null;
+  }
+
+  for (const id of remotePlayers.keys()) {
+    removeRemotePlayer(id);
+  }
+
+  roomCodeActive = code
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 8);
+
+  if (roomCodeActive.length < 4) {
+    setRoomStatus("Gebruik een kamercode van minimaal 4 tekens.");
+    return;
+  }
+
+  isHost = host;
+  roomCodeEl.value = roomCodeActive;
+
+  roomChannel = supabaseClient.channel(
+    "horror-kip-room:" + roomCodeActive,
+    {
+      config: {
+        broadcast: { self: false },
+        presence: { key: playerId }
+      }
+    }
+  );
+
+  roomChannel.on(
+    "broadcast",
+    { event: "player-state" },
+    ({ payload }) => {
+      updateRemotePlayer(payload);
+    }
+  );
+
+  roomChannel.on(
+    "broadcast",
+    { event: "host-state" },
+    ({ payload }) => {
+      if (!isHost && monster && payload?.monster) {
+        monster.position.set(
+          payload.monster.x,
+          0,
+          payload.monster.z
+        );
+      }
+
+      if (!isHost && Number.isFinite(payload?.time)) {
+        resterendeTijd = payload.time;
+
+        document.getElementById("timeText").textContent =
+          "Tijd: " + Math.ceil(resterendeTijd);
+      }
+    }
+  );
+
+  roomChannel.on(
+    "broadcast",
+    { event: "game-start" },
+    async ({ payload }) => {
+      if (isHost || !payload) return;
+
+      gekozenLevel = Number(payload.level) || 1;
+      loopsnelheid = Number(payload.speed) || 4;
+      speeltijd = Number(payload.timer) || 180;
+      monsterModus = payload.monsterMode || "volgen";
+
+      levelSelect.value = String(gekozenLevel);
+
+      try {
+        const d = await laadLevelBestand(gekozenLevel);
+        bouwWereld(d);
+        startDesktopGameLocal();
+      } catch (e) {
+        setRoomStatus("Level kon niet worden geladen: " + e.message);
+      }
+    }
+  );
+
+  roomChannel.on(
+    "broadcast",
+    { event: "game-end" },
+    ({ payload }) => {
+      if (isHost || !payload) return;
+
+      startEinde(
+        payload.soort === "gewonnen" ? "gewonnen" : "verloren",
+        String(payload.uitleg || "Ronde afgelopen.")
+      );
+    }
+  );
+
+  roomChannel.on(
+    "broadcast",
+    { event: "game-restart" },
+    async ({ payload }) => {
+      if (isHost) return;
+
+      try {
+        gekozenLevel = Number(payload?.level) || gekozenLevel;
+
+        const d = await laadLevelBestand(gekozenLevel);
+        bouwWereld(d);
+        startDesktopGameLocal();
+
+      } catch (e) {
+        setRoomStatus("Herstart mislukt: " + e.message);
+      }
+    }
+  );
+
+  roomChannel.on(
+    "broadcast",
+    { event: "player-hello" },
+    async () => {
+      if (!isHost) return;
+
+      await sendRoomEvent("room-snapshot", {
+        level: gekozenLevel,
+        speed: loopsnelheid,
+        timer: speeltijd,
+        monsterMode: monsterModus,
+        running: gameGestart,
+        time: resterendeTijd,
+        monster: monster
+          ? {
+              x: monster.position.x,
+              z: monster.position.z
+            }
+          : null
+      });
+    }
+  );
+
+  roomChannel.on(
+    "broadcast",
+    { event: "room-snapshot" },
+    async ({ payload }) => {
+      if (isHost || !payload) return;
+
+      gekozenLevel = Number(payload.level) || 1;
+      loopsnelheid = Number(payload.speed) || 4;
+      speeltijd = Number(payload.timer) || 180;
+      monsterModus = payload.monsterMode || "volgen";
+
+      levelSelect.value = String(gekozenLevel);
+
+      try {
+        const d = await laadLevelBestand(gekozenLevel);
+        bouwWereld(d);
+
+        if (payload.monster && monster) {
+          monster.position.set(
+            payload.monster.x,
+            0,
+            payload.monster.z
+          );
+        }
+
+        resterendeTijd = Number(payload.time) || speeltijd;
+
+        if (payload.running) {
+          startDesktopGameLocal();
+        }
+
+        setRoomStatus(
+          "Verbonden met kamer " +
+          roomCodeActive +
+          " • " +
+          (payload.running ? "spel bezig" : "wacht op start")
+        );
+
+      } catch (e) {
+        setRoomStatus("Kamerstatus laden mislukt: " + e.message);
+      }
+    }
+  );
+
+  roomChannel.on(
+    "broadcast",
+    { event: "level-change" },
+    async ({ payload }) => {
+      if (isHost || !payload) return;
+
+      gekozenLevel = Number(payload.level) || 1;
+      levelSelect.value = String(gekozenLevel);
+
+      try {
+        const d = await laadLevelBestand(gekozenLevel);
+        bouwWereld(d);
+        startDesktopGameLocal();
+      } catch (e) {
+        setRoomStatus(e.message);
+      }
+    }
+  );
+
+  roomChannel.on("presence", { event: "sync" }, () => {
+    refreshPresence();
+  });
+
+  roomChannel.on("presence", { event: "join" }, () => {
+    refreshPresence();
+  });
+
+  roomChannel.on("presence", { event: "leave" }, () => {
+    refreshPresence();
+  });
+
+  roomChannel.subscribe(async state => {
+    if (state === "SUBSCRIBED") {
+      await roomChannel.track({
+        id: playerId,
+        name: (playerNameEl.value || "Speler").slice(0, 18),
+        host: isHost,
+        joinedAt: Date.now()
+      });
+
+      setRoomStatus("Kamer " + roomCodeActive + " • verbonden");
+
+      document.getElementById("startButton").disabled = false;
+
+      if (!isHost) {
+        await sendRoomEvent("player-hello", { id: playerId });
+      }
+
+    } else if (
+      state === "CHANNEL_ERROR" ||
+      state === "TIMED_OUT"
+    ) {
+      setRoomStatus(
+        "Verbinden mislukt. Controleer Supabase-instellingen."
+      );
+    }
+  });
+}
+
+function refreshPresence() {
+  if (!roomChannel) return;
+
+  const state = roomChannel.presenceState();
+  let count = 0;
+
+  for (const key of Object.keys(state)) {
+    for (const entry of state[key] || []) {
+      count++;
+    }
+  }
+
+  setRoomStatus(
+    "Kamer " +
+    roomCodeActive +
+    " • " +
+    count +
+    " speler(s)" +
+    (isHost ? " • jij bent host" : "")
+  );
+}
+
+async function sendRoomEvent(event, payload) {
+  if (roomChannel) {
+    try {
+      await roomChannel.send({
+        type: "broadcast",
+        event,
+        payload
+      });
+    } catch (error) {
+      console.error("[HORROR KIP] Broadcast mislukt:", error);
+    }
+  }
+}
+
+document.getElementById("createRoomButton").addEventListener(
+  "click",
+  () => {
+    const code = Math.random()
+      .toString(36)
+      .slice(2, 8)
+      .toUpperCase();
+
+    connectRoom(code, true);
+  }
+);
+
+document.getElementById("joinRoomButton").addEventListener(
+  "click",
+  () => {
+    connectRoom(roomCodeEl.value, false);
+  }
+);
+
+function startDesktopGameLocal() {
+  gameEinde = false;
+  gameGestart = true;
+  eindeSoort = "";
+  overgangBezig = false;
+  resterendeTijd = speeltijd;
+
+  document.getElementById("menu").style.display = "none";
+  document.getElementById("hud").style.display = "block";
+
+  mobileControls.classList.toggle(
+    "active",
+    matchMedia("(pointer:coarse)").matches
+  );
+}
+
+/* =========================
    HOOFDLOOP
 ========================= */
 
@@ -1354,20 +1977,38 @@ renderer.setAnimationLoop(() => {
     keyboardInput(delta);
     mobileInput(delta);
 
-    /*
-      Na de controllerbeweging controleren we de echte
-      hoofdpositie. Dit vangt ook fysieke room-scale stappen op.
-    */
     controleerHoofdBotsing();
 
-    if(!roomChannel || isHost) beweegMonster(delta);
+    if (!roomChannel || isHost) {
+      beweegMonster(delta);
+    }
+
     controleerSpel(delta);
-    if(roomChannel){
+
+    if (roomChannel) {
       syncElapsed += delta;
-      if(syncElapsed >= 0.10){
-        syncElapsed=0;
-        sendRoomEvent("player-state",{id:playerId,name:(playerNameEl.value||"Speler").slice(0,18),x:speler.position.x,y:speler.position.y,z:speler.position.z,yaw:speler.rotation.y});
-        if(isHost && monster) sendRoomEvent("host-state",{monster:{x:monster.position.x,z:monster.position.z},time:resterendeTijd});
+
+      if (syncElapsed >= 0.10) {
+        syncElapsed = 0;
+
+        sendRoomEvent("player-state", {
+          id: playerId,
+          name: (playerNameEl.value || "Speler").slice(0, 18),
+          x: speler.position.x,
+          y: speler.position.y,
+          z: speler.position.z,
+          yaw: speler.rotation.y
+        });
+
+        if (isHost && monster) {
+          sendRoomEvent("host-state", {
+            monster: {
+              x: monster.position.x,
+              z: monster.position.z
+            },
+            time: resterendeTijd
+          });
+        }
       }
     }
   }
@@ -1385,240 +2026,8 @@ window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-
-/* =========================
-   PC- EN MOBIELBESTURING
-========================= */
-let cameraPitch = 0;
-const canvas = renderer.domElement;
-canvas.addEventListener("click", () => {
-  if (gameGestart && !renderer.xr.isPresenting && matchMedia("(pointer:fine)").matches) {
-    canvas.requestPointerLock?.();
-  }
-});
-document.addEventListener("mousemove", e => {
-  if (document.pointerLockElement !== canvas || !gameGestart) return;
-  speler.rotation.y -= e.movementX * 0.0025;
-  cameraPitch = Math.max(-1.35, Math.min(1.35, cameraPitch - e.movementY * 0.002));
-  camera.rotation.x = cameraPitch;
-});
-
-const mobileControls = document.getElementById("mobileControls");
-const stickBase = document.getElementById("stickBase");
-const stickKnob = document.getElementById("stickKnob");
-let stickPointer = null, stickX = 0, stickY = 0;
-let lookPointer = null, lookX = 0, lookY = 0;
-function resetStick() {
-  stickX = 0; stickY = 0; stickPointer = null;
-  stickKnob.style.transform = "translate(0px,0px)";
-}
-stickBase.addEventListener("pointerdown", e => {
-  e.preventDefault(); stickPointer = e.pointerId; stickBase.setPointerCapture(e.pointerId);
-  updateStick(e);
-});
-stickBase.addEventListener("pointermove", e => {
-  if (e.pointerId === stickPointer) updateStick(e);
-});
-stickBase.addEventListener("pointerup", e => { if(e.pointerId===stickPointer) resetStick(); });
-stickBase.addEventListener("pointercancel", resetStick);
-function updateStick(e) {
-  const r = stickBase.getBoundingClientRect();
-  let dx = e.clientX - (r.left+r.width/2), dy = e.clientY - (r.top+r.height/2);
-  const max = 42, len = Math.hypot(dx,dy);
-  if(len>max){dx=dx/len*max;dy=dy/len*max;}
-  stickX=dx/max; stickY=dy/max;
-  stickKnob.style.transform=`translate(${dx}px,${dy}px)`;
-}
-mobileControls.addEventListener("pointerdown", e => {
-  if(e.target===stickBase || stickBase.contains(e.target)) return;
-  if(e.clientX < innerWidth*0.42 || lookPointer!==null) return;
-  lookPointer=e.pointerId; lookX=e.clientX; lookY=e.clientY;
-  mobileControls.setPointerCapture?.(e.pointerId);
-});
-mobileControls.addEventListener("pointermove", e => {
-  if(e.pointerId!==lookPointer || !gameGestart) return;
-  const dx=e.clientX-lookX, dy=e.clientY-lookY;
-  speler.rotation.y -= dx*0.006;
-  cameraPitch=Math.max(-1.35,Math.min(1.35,cameraPitch-dy*0.004));
-  camera.rotation.x=cameraPitch;
-  lookX=e.clientX; lookY=e.clientY;
-});
-function stopLook(e){if(e.pointerId===lookPointer)lookPointer=null;}
-mobileControls.addEventListener("pointerup",stopLook);
-mobileControls.addEventListener("pointercancel",stopLook);
-
-function mobileInput(delta) {
-  if(!gameGestart || renderer.xr.isPresenting) return;
-  if(Math.abs(stickX)+Math.abs(stickY)>0.08) beweegSpeler(stickX,stickY,delta);
-}
-function startDesktopGame() {
-  if(!levelData){status("Laad eerst een level.");return;}
-  gameEinde=false; gameGestart=true; eindeSoort=""; overgangBezig=false;
-  resterendeTijd=speeltijd; cameraPitch=0; camera.rotation.x=0;
-  document.getElementById("menu").style.display="none";
-  document.getElementById("hud").style.display="block";
-  mobileControls.classList.toggle("active", matchMedia("(pointer:coarse)").matches);
-  document.getElementById("startButton").blur();
-  if(isHost) sendRoomEvent("game-start", {level:gekozenLevel, speed:loopsnelheid, timer:speeltijd, monsterMode:monsterModus});
-}
-document.getElementById("startButton").addEventListener("click", startDesktopGame);
-
-/* =========================
-   SUPABASE MULTIPLAYER
-   GitHub Pages host de game; Supabase Realtime verzorgt kamers.
-========================= */
-let supabaseClient=null, roomChannel=null, roomCodeActive="", playerId=crypto.randomUUID?.() || String(Math.random()).slice(2);
-let isHost=false, remotePlayers=new Map(), syncElapsed=0, lastHostState=0;
-const playerNameEl=document.getElementById("playerName");
-const roomCodeEl=document.getElementById("roomCode");
-const playerCountEl=document.getElementById("playerCount");
-function multiplayerReady(){
-  return SUPABASE_URL && SUPABASE_ANON_KEY &&
-    !SUPABASE_URL.includes("VUL_HIER") && !SUPABASE_ANON_KEY.includes("VUL_HIER");
-}
-if (multiplayerReady()) {
-  try {
-    // Gebruik alleen de project-origin; zo kan /rest/v1 nooit per ongeluk
-    // onderdeel worden van het Realtime-adres.
-    const projectOrigin = new URL(SUPABASE_URL.trim()).origin;
-    supabaseClient = createClient(projectOrigin, SUPABASE_ANON_KEY.trim());
-
-    // De Supabase-client heeft na createClient() al een WebSocket-endpointveld.
-    // Daarom moet hier ook /websocket in staan; anders probeert Phoenix /realtime/v1 zelf te openen.
-    // /rest/v1 hoort nooit in het Realtime-adres.
-    const realtimeBase = projectOrigin.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
-    if (supabaseClient.realtime) {
-      supabaseClient.realtime.endPoint = `${realtimeBase}/realtime/v1/websocket`;
-      supabaseClient.realtime.httpEndpoint = `${projectOrigin}/realtime/v1`;
-    }
-    console.info("[HORROR KIP] Supabase Realtime endpoint:", `${realtimeBase}/realtime/v1/websocket`);
-  } catch (error) {
-    console.error("[HORROR KIP] Supabase-configuratie ongeldig:", error);
-    setRoomStatus("Supabase URL is ongeldig. Controleer config.js.");
-  }
-}
-function setRoomStatus(t){playerCountEl.textContent=t;}
-function makeRemoteAvatar(id,name){
-  const g=new THREE.Group();
-  const body=new THREE.Mesh(new THREE.CapsuleGeometry(0.22,0.7,4,8),new THREE.MeshStandardMaterial({color:0x42a5f5}));
-  body.position.y=0.65; g.add(body);
-  const head=new THREE.Mesh(new THREE.SphereGeometry(0.18,12,10),new THREE.MeshStandardMaterial({color:0xffd6b0}));
-  head.position.y=1.18;g.add(head);
-  const tagCanvas=document.createElement("canvas");tagCanvas.width=512;tagCanvas.height=128;
-  const ctx=tagCanvas.getContext("2d");ctx.fillStyle="#fff";ctx.font="bold 48px Arial";ctx.textAlign="center";ctx.fillText(String(name||"Speler").slice(0,18),256,80);
-  const tex=new THREE.CanvasTexture(tagCanvas);
-  const label=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true}));
-  label.scale.set(1.5,.38,1);label.position.y=1.65;g.add(label);
-  scene.add(g);remotePlayers.set(id,g);return g;
-}
-function updateRemotePlayer(p){
-  if(!p || p.id===playerId || !Number.isFinite(p.x) || !Number.isFinite(p.z))return;
-  const g=remotePlayers.get(p.id)||makeRemoteAvatar(p.id,p.name);
-  g.position.set(p.x,0,p.z);g.rotation.y=Number(p.yaw)||0;
-}
-function removeRemotePlayer(id){
-  const g=remotePlayers.get(id);if(g){scene.remove(g);g.traverse(o=>{o.geometry?.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose();}});remotePlayers.delete(id);}
-}
-async function connectRoom(code,host){
-  if(!supabaseClient){setRoomStatus("Vul eerst je Supabase URL en anon key in config.js in.");return;}
-  if(roomChannel) await supabaseClient.removeChannel(roomChannel);
-  roomCodeActive=code.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,8);
-  if(roomCodeActive.length<4){setRoomStatus("Gebruik een kamer code van minimaal 4 tekens.");return;}
-  isHost=host;roomCodeEl.value=roomCodeActive;
-  roomChannel=supabaseClient.channel("horror-kip-room:"+roomCodeActive,{config:{broadcast:{self:false},presence:{key:playerId}}});
-  roomChannel.on("broadcast",{event:"player-state"},({payload})=>updateRemotePlayer(payload));
-  roomChannel.on("broadcast",{event:"host-state"},({payload})=>{
-    if(!isHost && monster && payload?.monster){monster.position.set(payload.monster.x,0,payload.monster.z);}
-    if(!isHost && Number.isFinite(payload?.time)){resterendeTijd=payload.time;document.getElementById("timeText").textContent="Tijd: "+Math.ceil(resterendeTijd);}
-  });
-  roomChannel.on("broadcast",{event:"game-start"},async({payload})=>{
-    if(isHost)return;
-    gekozenLevel=Number(payload.level)||1;loopsnelheid=Number(payload.speed)||4;speeltijd=Number(payload.timer)||180;monsterModus=payload.monsterMode||"volgen";
-    levelSelect.value=String(gekozenLevel);
-    try{const d=await laadLevelBestand(gekozenLevel);bouwWereld(d);startDesktopGameLocal();}
-    catch(e){setRoomStatus("Level kon niet worden geladen: "+e.message);}
-  });
-  roomChannel.on("broadcast",{event:"game-end"},({payload})=>{
-    if(isHost || !payload)return;
-    startEinde(payload.soort === "gewonnen" ? "gewonnen" : "verloren", String(payload.uitleg || "Ronde afgelopen."));
-  });
-  roomChannel.on("broadcast",{event:"game-restart"},async({payload})=>{
-    if(isHost)return;
-    try {
-      gekozenLevel=Number(payload?.level)||gekozenLevel;
-      const d=await laadLevelBestand(gekozenLevel);
-      bouwWereld(d);
-      startDesktopGameLocal();
-    } catch(e) { setRoomStatus("Herstart mislukt: "+e.message); }
-  });
-  roomChannel.on("broadcast",{event:"player-hello"},async()=>{
-    if(!isHost)return;
-    await sendRoomEvent("room-snapshot",{
-      level:gekozenLevel, speed:loopsnelheid, timer:speeltijd, monsterMode:monsterModus,
-      running:gameGestart, time:resterendeTijd,
-      monster:monster ? {x:monster.position.x,z:monster.position.z} : null
-    });
-  });
-  roomChannel.on("broadcast",{event:"room-snapshot"},async({payload})=>{
-    if(isHost || !payload)return;
-    gekozenLevel=Number(payload.level)||1;
-    loopsnelheid=Number(payload.speed)||4;
-    speeltijd=Number(payload.timer)||180;
-    monsterModus=payload.monsterMode||"volgen";
-    levelSelect.value=String(gekozenLevel);
-    try {
-      const d=await laadLevelBestand(gekozenLevel);
-      bouwWereld(d);
-      if(payload.monster && monster) monster.position.set(payload.monster.x,0,payload.monster.z);
-      resterendeTijd=Number(payload.time)||speeltijd;
-      if(payload.running) startDesktopGameLocal();
-      setRoomStatus("Verbonden met kamer "+roomCodeActive+" • "+(payload.running?"spel bezig":"wacht op start"));
-    } catch(e) { setRoomStatus("Kamerstatus laden mislukt: "+e.message); }
-  });
-  roomChannel.on("broadcast",{event:"level-change"},async({payload})=>{
-    if(isHost)return;gekozenLevel=Number(payload.level)||1;levelSelect.value=String(gekozenLevel);
-    try{const d=await laadLevelBestand(gekozenLevel);bouwWereld(d);startDesktopGameLocal();}catch(e){setRoomStatus(e.message);}
-  });
-  roomChannel.on("presence",{event:"sync"},()=>refreshPresence());
-  roomChannel.on("presence",{event:"join"},()=>refreshPresence());
-  roomChannel.on("presence",{event:"leave"},()=>refreshPresence());
-  const result=await roomChannel.subscribe(async (state, err)=>{
-    if (err) console.error("[HORROR KIP] Supabase subscription error:", err);
-    if(state==="SUBSCRIBED"){
-      await roomChannel.track({id:playerId,name:(playerNameEl.value||"Speler").slice(0,18),host:isHost,joinedAt:Date.now()});
-      setRoomStatus("Kamer "+roomCodeActive+" • verbonden");
-      document.getElementById("startButton").disabled=false;
-      if (!isHost) await sendRoomEvent("player-hello", { id: playerId });
-    } else if(state==="CHANNEL_ERROR" || state==="TIMED_OUT"){
-      setRoomStatus("Verbinden mislukt. Controleer Supabase-instellingen.");
-    }
-  });
-}
-function refreshPresence(){
-  if(!roomChannel)return;
-  const state=roomChannel.presenceState();let count=0;
-  for(const key of Object.keys(state)){
-    for(const entry of state[key]||[]){count++;if(entry.id!==playerId){/* presence names listed in count */}}
-  }
-  setRoomStatus("Kamer "+roomCodeActive+" • "+count+" speler(s)"+(isHost?" • jij bent host":""));
-}
-async function sendRoomEvent(event,payload){
-  if(roomChannel) await roomChannel.send({type:"broadcast",event,payload});
-}
-document.getElementById("createRoomButton").addEventListener("click",()=>{
-  const code=Math.random().toString(36).slice(2,8).toUpperCase();
-  connectRoom(code,true);
-});
-document.getElementById("joinRoomButton").addEventListener("click",()=>{
-  connectRoom(roomCodeEl.value,false);
-});
-function startDesktopGameLocal(){
-  gameEinde=false;gameGestart=true;eindeSoort="";overgangBezig=false;resterendeTijd=speeltijd;
-  document.getElementById("menu").style.display="none";document.getElementById("hud").style.display="block";
-  mobileControls.classList.toggle("active",matchMedia("(pointer:coarse)").matches);
-}
-
 /* Eerste level laden */
+
 laadGekozenLevel();
 
 </script>
