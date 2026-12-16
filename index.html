@@ -79,7 +79,7 @@ canvas{display:block}
       <button id="createRoomButton">Maak multiplayerkamer</button>
       <button id="joinRoomButton">Join kamer</button>
       <div id="playerCount">Nog niet verbonden met multiplayer.</div>
-      <p class="small">Multiplayer vereist een Supabase-configuratie (zie README).</p>
+      <p class="small">Multiplayer vereist Supabase. VR-multiplayer is nog niet ondersteund; kamers werken met pc en mobiel.</p>
     </div>
 
     <div id="status">Bezig met laden...</div>
@@ -105,7 +105,7 @@ canvas{display:block}
 
 <script type="module">
 import * as THREE from "three";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.50.1";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
 /* =========================
@@ -1100,6 +1100,10 @@ function keyboardInput(delta) {
 function startEinde(soort, uitleg) {
   if (gameEinde) return;
 
+  if (roomChannel && isHost) {
+    sendRoomEvent("game-end", { soort, uitleg });
+  }
+
   gameEinde = true;
   gameGestart = false;
   eindeSoort = soort;
@@ -1132,6 +1136,8 @@ function verliesSpel() {
 
 function controleerSpel(delta) {
   if (!gameGestart || gameEinde) return;
+  // In multiplayer is de host leidend voor timer, uitgang en game-over.
+  if (roomChannel && !isHost) return;
 
   resterendeTijd -= delta;
 
@@ -1184,6 +1190,7 @@ async function herstartHuidigLevel() {
     eindeSoort = "";
     vrBericht.visible = false;
     verbergBericht();
+    if (roomChannel && isHost) sendRoomEvent("game-restart", { level: gekozenLevel });
   } catch (error) {
     console.error(error);
     status("Level opnieuw starten mislukt: " + error.message);
@@ -1469,7 +1476,26 @@ function multiplayerReady(){
   return SUPABASE_URL && SUPABASE_ANON_KEY &&
     !SUPABASE_URL.includes("VUL_HIER") && !SUPABASE_ANON_KEY.includes("VUL_HIER");
 }
-if(multiplayerReady()) supabaseClient=createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+if (multiplayerReady()) {
+  try {
+    // Gebruik alleen de project-origin; zo kan /rest/v1 nooit per ongeluk
+    // onderdeel worden van het Realtime-adres.
+    const projectOrigin = new URL(SUPABASE_URL.trim()).origin;
+    supabaseClient = createClient(projectOrigin, SUPABASE_ANON_KEY.trim());
+
+    // Supabase Realtime hoort op /realtime/v1 te staan, niet op /rest/v1/realtime/v1.
+    // RealtimeClient gebruikt deze endpointvelden voor de WebSocket- en HTTP-route.
+    const realtimeBase = projectOrigin.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+    if (supabaseClient.realtime) {
+      supabaseClient.realtime.endPoint = `${realtimeBase}/realtime/v1`;
+      supabaseClient.realtime.httpEndpoint = `${projectOrigin}/realtime/v1`;
+    }
+    console.info("[HORROR KIP] Supabase Realtime endpoint:", `${realtimeBase}/realtime/v1/websocket`);
+  } catch (error) {
+    console.error("[HORROR KIP] Supabase-configuratie ongeldig:", error);
+    setRoomStatus("Supabase URL is ongeldig. Controleer config.js.");
+  }
+}
 function setRoomStatus(t){playerCountEl.textContent=t;}
 function makeRemoteAvatar(id,name){
   const g=new THREE.Group();
@@ -1511,6 +1537,43 @@ async function connectRoom(code,host){
     try{const d=await laadLevelBestand(gekozenLevel);bouwWereld(d);startDesktopGameLocal();}
     catch(e){setRoomStatus("Level kon niet worden geladen: "+e.message);}
   });
+  roomChannel.on("broadcast",{event:"game-end"},({payload})=>{
+    if(isHost || !payload)return;
+    startEinde(payload.soort === "gewonnen" ? "gewonnen" : "verloren", String(payload.uitleg || "Ronde afgelopen."));
+  });
+  roomChannel.on("broadcast",{event:"game-restart"},async({payload})=>{
+    if(isHost)return;
+    try {
+      gekozenLevel=Number(payload?.level)||gekozenLevel;
+      const d=await laadLevelBestand(gekozenLevel);
+      bouwWereld(d);
+      startDesktopGameLocal();
+    } catch(e) { setRoomStatus("Herstart mislukt: "+e.message); }
+  });
+  roomChannel.on("broadcast",{event:"player-hello"},async()=>{
+    if(!isHost)return;
+    await sendRoomEvent("room-snapshot",{
+      level:gekozenLevel, speed:loopsnelheid, timer:speeltijd, monsterMode:monsterModus,
+      running:gameGestart, time:resterendeTijd,
+      monster:monster ? {x:monster.position.x,z:monster.position.z} : null
+    });
+  });
+  roomChannel.on("broadcast",{event:"room-snapshot"},async({payload})=>{
+    if(isHost || !payload)return;
+    gekozenLevel=Number(payload.level)||1;
+    loopsnelheid=Number(payload.speed)||4;
+    speeltijd=Number(payload.timer)||180;
+    monsterModus=payload.monsterMode||"volgen";
+    levelSelect.value=String(gekozenLevel);
+    try {
+      const d=await laadLevelBestand(gekozenLevel);
+      bouwWereld(d);
+      if(payload.monster && monster) monster.position.set(payload.monster.x,0,payload.monster.z);
+      resterendeTijd=Number(payload.time)||speeltijd;
+      if(payload.running) startDesktopGameLocal();
+      setRoomStatus("Verbonden met kamer "+roomCodeActive+" • "+(payload.running?"spel bezig":"wacht op start"));
+    } catch(e) { setRoomStatus("Kamerstatus laden mislukt: "+e.message); }
+  });
   roomChannel.on("broadcast",{event:"level-change"},async({payload})=>{
     if(isHost)return;gekozenLevel=Number(payload.level)||1;levelSelect.value=String(gekozenLevel);
     try{const d=await laadLevelBestand(gekozenLevel);bouwWereld(d);startDesktopGameLocal();}catch(e){setRoomStatus(e.message);}
@@ -1518,11 +1581,13 @@ async function connectRoom(code,host){
   roomChannel.on("presence",{event:"sync"},()=>refreshPresence());
   roomChannel.on("presence",{event:"join"},()=>refreshPresence());
   roomChannel.on("presence",{event:"leave"},()=>refreshPresence());
-  const result=await roomChannel.subscribe(async state=>{
+  const result=await roomChannel.subscribe(async (state, err)=>{
+    if (err) console.error("[HORROR KIP] Supabase subscription error:", err);
     if(state==="SUBSCRIBED"){
       await roomChannel.track({id:playerId,name:(playerNameEl.value||"Speler").slice(0,18),host:isHost,joinedAt:Date.now()});
       setRoomStatus("Kamer "+roomCodeActive+" • verbonden");
       document.getElementById("startButton").disabled=false;
+      if (!isHost) await sendRoomEvent("player-hello", { id: playerId });
     } else if(state==="CHANNEL_ERROR" || state==="TIMED_OUT"){
       setRoomStatus("Verbinden mislukt. Controleer Supabase-instellingen.");
     }
