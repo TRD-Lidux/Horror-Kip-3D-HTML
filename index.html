@@ -2,12 +2,14 @@
 <html lang="nl">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080808">
 <title>Horror Kip VR</title>
 
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#080808;color:white;font-family:Arial;overflow:hidden}
+html,body{width:100%;height:100%;margin:0;overscroll-behavior:none}
+body{background:#080808;color:white;font-family:Arial;overflow:hidden;touch-action:none}
 #menu{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#080808}
 .panel{width:min(440px,92vw);max-height:95vh;overflow:auto;padding:25px;background:#191919;border:1px solid #771818;border-radius:12px;text-align:center}
 h1{color:#e33;font-size:38px;text-shadow:0 0 15px #900}
@@ -25,13 +27,24 @@ label{display:block;margin-top:14px;color:#ddd}
 #roomBox{margin-top:14px;padding-top:12px;border-top:1px solid #444}
 #roomCode{letter-spacing:2px;text-transform:uppercase;text-align:center}
 #startButton{background:#176b35}
-#mobileControls{display:none;position:fixed;inset:0;z-index:6;pointer-events:none;touch-action:none}
-#stickBase{position:absolute;left:22px;bottom:28px;width:132px;height:132px;border-radius:50%;background:#ffffff22;border:2px solid #ffffff66;pointer-events:auto;touch-action:none}
-#stickKnob{position:absolute;left:40px;top:40px;width:48px;height:48px;border-radius:50%;background:#ffffffaa}
-#lookHint{position:absolute;right:18px;bottom:25px;color:#ffffff99;font-size:12px}
 #playerCount{font-size:12px;color:#9bd6a7;margin-top:8px}
-canvas{display:block}
+canvas{display:block;touch-action:none}
+
+/* Mobiele besturing: linkerhelft = lopen, rechterhelft = kijken */
+#mobileControls{display:none;position:fixed;inset:0;z-index:6;pointer-events:none;touch-action:none}
+#moveZone,#lookZone{position:absolute;top:0;bottom:0;width:50%;pointer-events:auto;touch-action:none}
+#moveZone{left:0}
+#lookZone{right:0}
+#movePad{position:absolute;width:104px;height:104px;border:2px solid #ffffff88;border-radius:50%;background:#ffffff18;display:none;pointer-events:none;transform:translate(-50%,-50%)}
+#movePad.visible{display:block}
+#moveKnob{position:absolute;left:50%;top:50%;width:44px;height:44px;border-radius:50%;background:#ffffffb8;transform:translate(-50%,-50%)}
+#moveHint,#lookHint{position:absolute;bottom:22px;color:#ffffffa8;font-size:12px;text-shadow:0 1px 3px #000;pointer-events:none}
+#moveHint{left:18px}
+#lookHint{right:18px}
+#landscapeHint{display:none;position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:9;background:#171717ed;border:1px solid #b33;border-radius:10px;padding:10px 14px;color:#fff;font-size:14px;text-align:center;pointer-events:none;max-width:90vw}
+#landscapeHint.active{display:block}
 @media (pointer:coarse){#mobileControls.active{display:block}}
+@media (max-width:700px){.panel{padding:18px}h1{font-size:32px}}
 </style>
 
 <script type="importmap">
@@ -87,7 +100,8 @@ canvas{display:block}
 
     <p class="small">
       Quest 3: open via HTTPS in Quest Browser.<br>
-      Linker joystick = lopen. Rechter joystick = draaien.
+      Mobiel: speel liggend. Veeg links om te lopen en rechts om rond te kijken.<br>
+      Pc: WASD/pijltjes om te lopen, muis om te kijken.
     </p>
   </div>
 </div>
@@ -99,12 +113,16 @@ canvas{display:block}
 </div>
 
 <div id="message"></div>
+<div id="landscapeHint">Draai je telefoon naar de liggende stand voor het beste beeld.</div>
 
-<div id="mobileControls">
-  <div id="stickBase">
-    <div id="stickKnob"></div>
+<div id="mobileControls" aria-hidden="true">
+  <div id="moveZone">
+    <div id="movePad"><div id="moveKnob"></div></div>
+    <div id="moveHint">Veeg links om te lopen</div>
   </div>
-  <div id="lookHint">Sleep rechts om rond te kijken</div>
+  <div id="lookZone">
+    <div id="lookHint">Veeg rechts om te kijken</div>
+  </div>
 </div>
 
 <script type="module">
@@ -118,7 +136,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
 const TILE = 40;
 const WALL_HEIGHT = 2.5;
-const PLAYER_RADIUS = 0.22;
+const PLAYER_RADIUS = 0.18;
 const MONSTER_SPEED = 1.875;
 const EINDE_DUUR = 5;
 
@@ -177,7 +195,9 @@ camera = new THREE.PerspectiveCamera(
 speler = new THREE.Group();
 speler.position.set(1, 0, 1);
 speler.add(camera);
-camera.position.y = 1.6;
+
+/* De speler is nu ongeveer even hoog als de Horror Kip. */
+camera.position.y = 1.15;
 scene.add(speler);
 
 /* Licht */
@@ -563,6 +583,10 @@ function verwijderWereld() {
   monsterPad = [];
   monsterDoel = null;
   laatsteVeiligeHoofdPositie = null;
+
+  for (const id of remotePlayers.keys()) {
+    removeRemotePlayer(id);
+  }
 }
 
 function bouwWereld(data) {
@@ -1096,6 +1120,10 @@ function startEinde(soort, uitleg) {
   eindeSoort = soort;
   herstartTimer = EINDE_DUUR;
 
+  resetMobileControls();
+  mobileControls.classList.remove("active");
+  landscapeHint.classList.remove("active");
+
   if (soort === "gewonnen") {
     toonBericht("JE HEBT GEWONNEN!", uitleg);
     document.getElementById("gameText").textContent = "Level gehaald!";
@@ -1174,6 +1202,7 @@ async function herstartHuidigLevel() {
     eindeSoort = "";
     vrBericht.visible = false;
     verbergBericht();
+    updateMobileUI();
 
     if (roomChannel && isHost) {
       sendRoomEvent("game-restart", { level: gekozenLevel });
@@ -1226,6 +1255,7 @@ async function laadVolgendLevel() {
 
     vrBericht.visible = false;
     verbergBericht();
+    updateMobileUI();
 
   } catch (error) {
     console.error(error);
@@ -1234,6 +1264,7 @@ async function laadVolgendLevel() {
     gameEinde = false;
     vrBericht.visible = false;
     document.getElementById("menu").style.display = "flex";
+    updateMobileUI();
   }
 }
 
@@ -1293,6 +1324,8 @@ async function startVR() {
 
     document.getElementById("menu").style.display = "none";
     document.getElementById("hud").style.display = "block";
+    mobileControls.classList.remove("active");
+    landscapeHint.classList.remove("active");
 
     resterendeTijd = speeltijd;
     gameEinde = false;
@@ -1311,12 +1344,12 @@ async function startVR() {
     sessie.addEventListener("end", () => {
       document.getElementById("menu").style.display = "flex";
       document.getElementById("hud").style.display = "none";
-      mobileControls.classList.remove("active");
 
       gameGestart = false;
       gameEinde = false;
       vrBericht.visible = false;
       verbergBericht();
+      updateMobileUI();
     });
 
   } catch (error) {
@@ -1331,8 +1364,8 @@ document.getElementById("vrButton").addEventListener("click", startVR);
    PC- EN MOBIELBESTURING
 ========================= */
 
-let cameraPitch = 0;
 const canvas = renderer.domElement;
+let cameraPitch = 0;
 
 canvas.addEventListener("click", () => {
   if (
@@ -1358,103 +1391,176 @@ document.addEventListener("mousemove", e => {
 });
 
 const mobileControls = document.getElementById("mobileControls");
-const stickBase = document.getElementById("stickBase");
-const stickKnob = document.getElementById("stickKnob");
+const moveZone = document.getElementById("moveZone");
+const lookZone = document.getElementById("lookZone");
+const movePad = document.getElementById("movePad");
+const moveKnob = document.getElementById("moveKnob");
+const landscapeHint = document.getElementById("landscapeHint");
 
-let stickPointer = null;
-let stickX = 0;
-let stickY = 0;
+let movePointer = null;
+let moveStartX = 0;
+let moveStartY = 0;
+let moveX = 0;
+let moveY = 0;
 
 let lookPointer = null;
-let lookX = 0;
-let lookY = 0;
+let lookLastX = 0;
+let lookLastY = 0;
 
-function resetStick() {
-  stickX = 0;
-  stickY = 0;
-  stickPointer = null;
-  stickKnob.style.transform = "translate(0px,0px)";
+const MOVE_MAX = 58;
+
+function isTouchDevice() {
+  return matchMedia("(pointer:coarse)").matches ||
+    navigator.maxTouchPoints > 0;
 }
 
-stickBase.addEventListener("pointerdown", e => {
-  e.preventDefault();
-  stickPointer = e.pointerId;
-  stickBase.setPointerCapture(e.pointerId);
-  updateStick(e);
-});
+function resetMoveControls() {
+  movePointer = null;
+  moveX = 0;
+  moveY = 0;
+  movePad.classList.remove("visible");
+  moveKnob.style.transform = "translate(-50%,-50%)";
+}
 
-stickBase.addEventListener("pointermove", e => {
-  if (e.pointerId === stickPointer) updateStick(e);
-});
+function resetMobileControls() {
+  resetMoveControls();
+  lookPointer = null;
+}
 
-stickBase.addEventListener("pointerup", e => {
-  if (e.pointerId === stickPointer) resetStick();
-});
+function updateMobileUI() {
+  const mobielActief =
+    isTouchDevice() &&
+    gameGestart &&
+    !renderer.xr.isPresenting;
 
-stickBase.addEventListener("pointercancel", resetStick);
+  mobileControls.classList.toggle("active", mobielActief);
 
-function updateStick(e) {
-  const r = stickBase.getBoundingClientRect();
+  const portrait =
+    window.matchMedia("(orientation: portrait)").matches;
 
-  let dx = e.clientX - (r.left + r.width / 2);
-  let dy = e.clientY - (r.top + r.height / 2);
+  landscapeHint.classList.toggle(
+    "active",
+    mobielActief && portrait
+  );
 
-  const max = 42;
-  const len = Math.hypot(dx, dy);
+  if (!mobielActief) resetMobileControls();
+}
 
-  if (len > max) {
-    dx = dx / len * max;
-    dy = dy / len * max;
+function probeerLiggend() {
+  if (!isTouchDevice()) return;
+
+  try {
+    const orientation = screen.orientation;
+    if (orientation && typeof orientation.lock === "function") {
+      orientation.lock("landscape").catch(() => {
+        /* Sommige browsers staan draaien alleen handmatig toe. */
+      });
+    }
+  } catch (error) {
+    console.info("Schermoriëntatie kan niet automatisch worden ingesteld.");
   }
-
-  stickX = dx / max;
-  stickY = dy / max;
-
-  stickKnob.style.transform = `translate(${dx}px,${dy}px)`;
 }
 
-mobileControls.addEventListener("pointerdown", e => {
-  if (e.target === stickBase || stickBase.contains(e.target)) return;
-  if (e.clientX < innerWidth * 0.42 || lookPointer !== null) return;
+/* Linkerhelft: vegen om te lopen. */
+moveZone.addEventListener("pointerdown", e => {
+  if (!gameGestart || renderer.xr.isPresenting || movePointer !== null) return;
 
-  lookPointer = e.pointerId;
-  lookX = e.clientX;
-  lookY = e.clientY;
+  e.preventDefault();
+  movePointer = e.pointerId;
+  moveStartX = e.clientX;
+  moveStartY = e.clientY;
+  moveX = 0;
+  moveY = 0;
 
-  mobileControls.setPointerCapture?.(e.pointerId);
+  movePad.style.left = `${e.clientX}px`;
+  movePad.style.top = `${e.clientY}px`;
+  movePad.classList.add("visible");
+
+  try {
+    moveZone.setPointerCapture(e.pointerId);
+  } catch (error) {
+    /* Pointer capture is niet in iedere browser beschikbaar. */
+  }
 });
 
-mobileControls.addEventListener("pointermove", e => {
+moveZone.addEventListener("pointermove", e => {
+  if (e.pointerId !== movePointer || !gameGestart) return;
+
+  e.preventDefault();
+
+  const dx = e.clientX - moveStartX;
+  const dy = e.clientY - moveStartY;
+  const afstand = Math.hypot(dx, dy);
+  const schaal = afstand > MOVE_MAX ? MOVE_MAX / afstand : 1;
+  const begrensX = dx * schaal;
+  const begrensY = dy * schaal;
+
+  moveX = begrensX / MOVE_MAX;
+  moveY = begrensY / MOVE_MAX;
+
+  moveKnob.style.transform =
+    `translate(calc(-50% + ${begrensX}px), calc(-50% + ${begrensY}px))`;
+});
+
+function stopMove(e) {
+  if (e.pointerId !== movePointer) return;
+  resetMoveControls();
+}
+
+moveZone.addEventListener("pointerup", stopMove);
+moveZone.addEventListener("pointercancel", stopMove);
+moveZone.addEventListener("lostpointercapture", stopMove);
+
+/* Rechterhelft: vegen om rond te kijken. */
+lookZone.addEventListener("pointerdown", e => {
+  if (!gameGestart || renderer.xr.isPresenting || lookPointer !== null) return;
+
+  e.preventDefault();
+  lookPointer = e.pointerId;
+  lookLastX = e.clientX;
+  lookLastY = e.clientY;
+
+  try {
+    lookZone.setPointerCapture(e.pointerId);
+  } catch (error) {
+    /* Pointer capture is niet in iedere browser beschikbaar. */
+  }
+});
+
+lookZone.addEventListener("pointermove", e => {
   if (e.pointerId !== lookPointer || !gameGestart) return;
 
-  const dx = e.clientX - lookX;
-  const dy = e.clientY - lookY;
+  e.preventDefault();
 
-  speler.rotation.y -= dx * 0.006;
+  const dx = e.clientX - lookLastX;
+  const dy = e.clientY - lookLastY;
+
+  speler.rotation.y -= dx * 0.0045;
 
   cameraPitch = Math.max(
     -1.35,
-    Math.min(1.35, cameraPitch - dy * 0.004)
+    Math.min(1.35, cameraPitch - dy * 0.0035)
   );
 
   camera.rotation.x = cameraPitch;
 
-  lookX = e.clientX;
-  lookY = e.clientY;
+  lookLastX = e.clientX;
+  lookLastY = e.clientY;
 });
 
 function stopLook(e) {
   if (e.pointerId === lookPointer) lookPointer = null;
 }
 
-mobileControls.addEventListener("pointerup", stopLook);
-mobileControls.addEventListener("pointercancel", stopLook);
+lookZone.addEventListener("pointerup", stopLook);
+lookZone.addEventListener("pointercancel", stopLook);
+lookZone.addEventListener("lostpointercapture", stopLook);
 
 function mobileInput(delta) {
   if (!gameGestart || renderer.xr.isPresenting) return;
 
-  if (Math.abs(stickX) + Math.abs(stickY) > 0.08) {
-    beweegSpeler(stickX, stickY, delta);
+  if (Math.abs(moveX) + Math.abs(moveY) > 0.08) {
+    beweegSpeler(moveX, moveY, delta);
   }
 }
 
@@ -1476,10 +1582,8 @@ function startDesktopGame() {
   document.getElementById("menu").style.display = "none";
   document.getElementById("hud").style.display = "block";
 
-  mobileControls.classList.toggle(
-    "active",
-    matchMedia("(pointer:coarse)").matches
-  );
+  updateMobileUI();
+  probeerLiggend();
 
   document.getElementById("startButton").blur();
 
@@ -1527,7 +1631,6 @@ function multiplayerReady() {
 }
 
 /*
-  BELANGRIJK:
   Gebruik alleen de Supabase project-URL.
   De Supabase SDK maakt zelf het juiste Realtime WebSocket-adres.
   Verander endPoint of httpEndpoint niet handmatig.
@@ -1579,6 +1682,9 @@ function makeRemoteAvatar(id, name) {
 
   head.position.y = 1.18;
   g.add(head);
+
+  /* Multiplayer-avatar op dezelfde kleinere schaal als de speler. */
+  g.scale.setScalar(0.85);
 
   const tagCanvas = document.createElement("canvas");
   tagCanvas.width = 512;
@@ -1955,14 +2061,13 @@ function startDesktopGameLocal() {
   eindeSoort = "";
   overgangBezig = false;
   resterendeTijd = speeltijd;
+  cameraPitch = 0;
+  camera.rotation.x = 0;
 
   document.getElementById("menu").style.display = "none";
   document.getElementById("hud").style.display = "block";
 
-  mobileControls.classList.toggle(
-    "active",
-    matchMedia("(pointer:coarse)").matches
-  );
+  updateMobileUI();
 }
 
 /* =========================
@@ -2024,7 +2129,10 @@ window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  updateMobileUI();
 });
+
+window.addEventListener("orientationchange", updateMobileUI);
 
 /* Eerste level laden */
 
