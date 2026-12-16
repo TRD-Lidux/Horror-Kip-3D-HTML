@@ -127,7 +127,7 @@ canvas{display:block;touch-action:none}
 
 <script type="module">
 import * as THREE from "three";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.50.1";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.1";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
 /* =========================
@@ -1646,7 +1646,12 @@ if (multiplayerReady()) {
 
     supabaseClient = createClient(
       projectUrl.origin,
-      SUPABASE_ANON_KEY.trim()
+      SUPABASE_ANON_KEY.trim(),
+      {
+        realtime: {
+          logLevel: "info"
+        }
+      }
     );
 
     console.info(
@@ -1972,7 +1977,12 @@ async function connectRoom(code, host) {
     refreshPresence();
   });
 
-  roomChannel.subscribe(async state => {
+  roomChannel.subscribe(async (state, err) => {
+    console.info(
+      `[HORROR KIP] Supabase-kanaalstatus: ${state}`,
+      err || ""
+    );
+
     if (state === "SUBSCRIBED") {
       await roomChannel.track({
         id: playerId,
@@ -1991,11 +2001,15 @@ async function connectRoom(code, host) {
 
     } else if (
       state === "CHANNEL_ERROR" ||
-      state === "TIMED_OUT"
+      state === "TIMED_OUT" ||
+      state === "CLOSED"
     ) {
+      const detail = err?.message ? ` (${err.message})` : "";
       setRoomStatus(
-        "Verbinden mislukt. Controleer Supabase-instellingen."
+        `Realtime-verbinding mislukt: ${state}${detail}. ` +
+        "Controleer of WebSocket-verkeer op dit netwerk wordt toegestaan."
       );
+      console.error("[HORROR KIP] Supabase Realtime-verbindingsfout:", err || state);
     }
   });
 }
