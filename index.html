@@ -20,7 +20,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
 #vrButton{background:#16752b}
 #status{min-height:25px;color:#ff8888;font-size:13px;margin-top:12px}
 #hud{position:fixed;top:12px;left:12px;z-index:5;padding:10px 14px;background:#000a;border:1px solid #555;border-radius:8px;display:none;pointer-events:none}
-#message{position:fixed;inset:0;z-index:8;display:none;align-items:center;justify-content:center;text-align:center;font-size:32px;font-weight:bold;background:#000b;pointer-events:none}
+#message{position:fixed;inset:0;z-index:8;display:none;align-items:center;justify-content:center;text-align:center;font-size:32px;font-weight:bold;background:#000b;pointer-events:none;padding:20px}
 #message span{display:block;font-size:17px;color:#ddd;margin-top:15px}
 .small{font-size:12px;color:#888}
 label{display:block;margin-top:14px;color:#ddd}
@@ -136,6 +136,7 @@ const TILE = 40;
 const WALL_HEIGHT = 2.5;
 const PLAYER_RADIUS = 0.18;
 const MONSTER_SPEED = 1.875;
+const MONSTER_HIT_RADIUS = 0.72;
 const EINDE_DUUR = 5;
 
 let levelData = null;
@@ -160,6 +161,7 @@ let overgangBezig = false;
 let monsterPad = [];
 let monsterPadTimer = 0;
 let monsterDoel = null;
+let monsterVolgDoelPositie = null;
 let vorigeDraai = 0;
 
 let laatsteVeiligeHoofdPositie = null;
@@ -343,143 +345,6 @@ function tegelVanWereld(x, z) {
 function positieInWereld(x, z) {
   return x >= 0 && z >= 0 &&
     x < levelBreedte && z < levelHoogte;
-}
-
-/* =========================
-   MULTIPLAYER SPELERS
-========================= */
-
-let playerStates = new Map();
-let roundParticipants = new Set();
-let localPlayerStatus = "alive";
-let gameEndSent = false;
-
-function getRoomPlayerIds() {
-  if (!roomChannel) return [playerId];
-
-  const ids = new Set([playerId]);
-  const presence = roomChannel.presenceState();
-
-  for (const key of Object.keys(presence)) {
-    ids.add(key);
-  }
-
-  return [...ids];
-}
-
-function resetPlayerStates() {
-  playerStates.clear();
-  roundParticipants.clear();
-  localPlayerStatus = "alive";
-  gameEndSent = false;
-
-  if (!roomChannel || !isHost) return;
-
-  for (const id of getRoomPlayerIds()) {
-    roundParticipants.add(id);
-
-    if (id === playerId) {
-      playerStates.set(id, {
-        id,
-        name: (playerNameEl.value || "Speler").slice(0, 18),
-        x: speler.position.x,
-        z: speler.position.z,
-        yaw: speler.rotation.y,
-        status: "alive"
-      });
-    } else {
-      playerStates.set(id, {
-        id,
-        name: "Speler",
-        x: null,
-        z: null,
-        yaw: 0,
-        status: "alive"
-      });
-    }
-  }
-}
-
-function updateRoundParticipants() {
-  if (!roomChannel || !isHost) return;
-
-  const ids = getRoomPlayerIds();
-
-  for (const id of ids) {
-    if (!roundParticipants.has(id)) {
-      roundParticipants.add(id);
-
-      if (!playerStates.has(id)) {
-        playerStates.set(id, {
-          id,
-          name: "Speler",
-          x: null,
-          z: null,
-          yaw: 0,
-          status: "alive"
-        });
-      }
-    }
-  }
-
-  for (const id of [...roundParticipants]) {
-    if (!ids.includes(id)) {
-      roundParticipants.delete(id);
-      playerStates.delete(id);
-    }
-  }
-}
-
-function getAlivePlayerPositions() {
-  const result = [];
-
-  if (localPlayerStatus === "alive") {
-    const p = hoofdWereldPositie();
-
-    result.push({
-      id: playerId,
-      x: p.x,
-      z: p.z
-    });
-  }
-
-  for (const [id, p] of playerStates) {
-    if (id === playerId || p.status !== "alive") continue;
-
-    if (Number.isFinite(p.x) && Number.isFinite(p.z)) {
-      result.push({
-        id,
-        x: p.x,
-        z: p.z
-      });
-    }
-  }
-
-  return result;
-}
-
-function maakPlayerSnapshot() {
-  const spelers = [];
-
-  if (roomChannel && isHost) {
-    const eigenPositie = hoofdWereldPositie();
-
-    spelers.push({
-      id: playerId,
-      name: (playerNameEl.value || "Speler").slice(0, 18),
-      x: eigenPositie.x,
-      z: eigenPositie.z,
-      yaw: speler.rotation.y,
-      status: localPlayerStatus
-    });
-
-    for (const [id, p] of playerStates) {
-      if (id === playerId) continue;
-      spelers.push({ ...p });
-    }
-  }
-
-  return spelers;
 }
 
 /* =========================
@@ -715,6 +580,7 @@ function verwijderWereld() {
   muren = [];
   monsterPad = [];
   monsterDoel = null;
+  monsterVolgDoelPositie = null;
   laatsteVeiligeHoofdPositie = null;
 
   for (const id of [...remotePlayers.keys()]) {
@@ -842,6 +708,7 @@ function bouwWereld(data) {
   resterendeTijd = speeltijd;
   monsterPad = [];
   monsterDoel = null;
+  monsterVolgDoelPositie = null;
   monsterPadTimer = 0;
 
   document.getElementById("levelText").textContent =
@@ -921,6 +788,7 @@ document.getElementById("monsterMode").addEventListener("change", e => {
   monsterModus = e.target.value;
   monsterPad = [];
   monsterDoel = null;
+  monsterVolgDoelPositie = null;
   monsterPadTimer = 0;
 });
 
@@ -1056,6 +924,8 @@ function willekeurigDoel() {
 function vernieuwMonsterPad() {
   const mt = tegelVanWereld(monster.position.x, monster.position.z);
 
+  monsterVolgDoelPositie = null;
+
   if (monsterModus === "volgen") {
     let doelPositie;
 
@@ -1090,11 +960,18 @@ function vernieuwMonsterPad() {
       doelPositie = { x: hoofd.x, z: hoofd.z };
     }
 
+    monsterVolgDoelPositie = {
+      x: doelPositie.x,
+      z: doelPositie.z
+    };
+
     const doel = tegelVanWereld(doelPositie.x, doelPositie.z);
     monsterDoel = doel;
     monsterPad = zoekPad(mt, doel);
 
   } else {
+    /* In willekeurige modus kiest het monster zelf een doel.
+       Het gebruikt hier dus geen spelerspositie. */
     if (!monsterDoel ||
         (Math.abs(monster.position.x - (monsterDoel.x + 0.5)) < 0.15 &&
          Math.abs(monster.position.z - (monsterDoel.y + 0.5)) < 0.15)) {
@@ -1108,7 +985,29 @@ function vernieuwMonsterPad() {
     }
   }
 
-  monsterPadTimer = monsterModus === "volgen" ? 0.45 : 1.0;
+  monsterPadTimer = monsterModus === "volgen" ? 0.25 : 1.0;
+}
+
+function beweegMonsterNaar(doelX, doelZ, delta) {
+  const dx = doelX - monster.position.x;
+  const dz = doelZ - monster.position.z;
+  const afstand = Math.hypot(dx, dz);
+
+  if (afstand <= 0.04) return;
+
+  const stap = Math.min(afstand, MONSTER_SPEED * delta);
+  const nx = monster.position.x + (dx / afstand) * stap;
+  const nz = monster.position.z + (dz / afstand) * stap;
+
+  if (!puntRaaktMuur(nx, nz, 0.2)) {
+    monster.position.x = nx;
+    monster.position.z = nz;
+  } else {
+    monsterPad = [];
+    monsterPadTimer = 0;
+  }
+
+  monster.rotation.y = Math.atan2(dx, dz);
 }
 
 function beweegMonster(delta) {
@@ -1120,32 +1019,45 @@ function beweegMonster(delta) {
     vernieuwMonsterPad();
   }
 
-  if (monsterPad.length < 2) return;
+  if (monsterPad.length < 2) {
+    /* Als de speler en het monster in dezelfde tegel staan,
+       moet het monster nog steeds naar de speler toe kunnen lopen.
+       Dit gebeurt uitsluitend in de ingestelde volgmodus. */
+    if (
+      monsterModus === "volgen" &&
+      monsterVolgDoelPositie
+    ) {
+      const monsterTegel = tegelVanWereld(
+        monster.position.x,
+        monster.position.z
+      );
+
+      const doelTegel = tegelVanWereld(
+        monsterVolgDoelPositie.x,
+        monsterVolgDoelPositie.z
+      );
+
+      if (
+        monsterTegel.x === doelTegel.x &&
+        monsterTegel.y === doelTegel.y
+      ) {
+        beweegMonsterNaar(
+          monsterVolgDoelPositie.x,
+          monsterVolgDoelPositie.z,
+          delta
+        );
+      }
+    }
+
+    monster.position.y = Math.sin(performance.now() * 0.006) * 0.04;
+    return;
+  }
 
   const volgende = monsterPad[1];
   const doelX = volgende.x + 0.5;
   const doelZ = volgende.y + 0.5;
 
-  const dx = doelX - monster.position.x;
-  const dz = doelZ - monster.position.z;
-  const afstand = Math.hypot(dx, dz);
-
-  if (afstand > 0.04) {
-    const stap = Math.min(afstand, MONSTER_SPEED * delta);
-
-    const nx = monster.position.x + dx / afstand * stap;
-    const nz = monster.position.z + dz / afstand * stap;
-
-    if (!puntRaaktMuur(nx, nz, 0.2)) {
-      monster.position.x = nx;
-      monster.position.z = nz;
-    } else {
-      monsterPad = [];
-      monsterPadTimer = 0;
-    }
-
-    monster.rotation.y = Math.atan2(dx, dz);
-  }
+  beweegMonsterNaar(doelX, doelZ, delta);
 
   monster.position.y = Math.sin(performance.now() * 0.006) * 0.04;
 }
@@ -1156,6 +1068,9 @@ function beweegMonster(delta) {
 
 function beweegSpeler(x, z, delta) {
   if (!gameGestart || gameEinde) return;
+
+  /* Een dode of ontsnapte speler kan niet meer bewegen. */
+  if (roomChannel && localPlayerStatus !== "alive") return;
 
   const lengte = Math.hypot(x, z);
   if (lengte < 0.08) return;
@@ -1211,6 +1126,7 @@ scene.add(rechterController);
 
 function controllerInput(delta) {
   if (!renderer.xr.isPresenting) return;
+  if (roomChannel && localPlayerStatus !== "alive") return;
 
   const sessie = renderer.xr.getSession();
   if (!sessie) return;
@@ -1255,6 +1171,7 @@ window.addEventListener("keyup", e => {
 
 function keyboardInput(delta) {
   if (renderer.xr.isPresenting) return;
+  if (roomChannel && localPlayerStatus !== "alive") return;
 
   let x = 0;
   let z = 0;
@@ -1276,6 +1193,9 @@ function keyboardInput(delta) {
 
 function startEinde(soort, uitleg, ontvangenVanHost = false) {
   if (gameEinde) return;
+
+  /* Alleen de host mag een multiplayer-uitslag bepalen. */
+  if (roomChannel && !isHost && !ontvangenVanHost) return;
 
   if (roomChannel && isHost && !ontvangenVanHost) {
     if (gameEndSent) return;
@@ -1317,6 +1237,31 @@ function verliesSpel() {
   startEinde("verloren", "Alle spelers zijn gepakt!");
 }
 
+function setLocalPlayerStatus(nieuweStatus) {
+  if (!["alive", "dead", "escaped"].includes(nieuweStatus)) return;
+  if (localPlayerStatus === nieuweStatus) return;
+
+  localPlayerStatus = nieuweStatus;
+
+  if (!roomChannel || gameEinde) return;
+
+  if (nieuweStatus === "dead") {
+    resetMobileControls();
+    toonBericht(
+      "JE BENT GEPAKT!",
+      "Je kunt niet meer bewegen. Wacht op de andere spelers."
+    );
+  } else if (nieuweStatus === "escaped") {
+    resetMobileControls();
+    toonBericht(
+      "JE BENT ONTSNAPT!",
+      "Je hebt de uitgang bereikt. Wacht op de andere spelers."
+    );
+  } else {
+    verbergBericht();
+  }
+}
+
 function controleerSpel(delta) {
   if (!gameGestart || gameEinde) return;
   if (roomChannel && !isHost) return;
@@ -1352,7 +1297,7 @@ function controleerSpel(delta) {
         hoofd.z - monster.position.z
       );
 
-      if (afstandMonster < 0.6) {
+      if (afstandMonster < MONSTER_HIT_RADIUS) {
         verliesSpel();
       }
     }
@@ -1360,38 +1305,36 @@ function controleerSpel(delta) {
     return;
   }
 
-  /* Alleen de host controleert alle spelers. */
+  /* Multiplayer: de host houdt alle spelers apart bij. */
   updateRoundParticipants();
 
   const eigenPositie = hoofdWereldPositie();
 
   if (localPlayerStatus === "alive") {
-    if (uitgang) {
-      const afstandUitgang = Math.hypot(
-        eigenPositie.x - uitgang.position.x,
-        eigenPositie.z - uitgang.position.z
-      );
+    const afstandMonster = monster
+      ? Math.hypot(
+          eigenPositie.x - monster.position.x,
+          eigenPositie.z - monster.position.z
+        )
+      : Infinity;
 
-      if (afstandUitgang < 0.65) {
-        localPlayerStatus = "escaped";
-      }
-    }
+    const afstandUitgang = uitgang
+      ? Math.hypot(
+          eigenPositie.x - uitgang.position.x,
+          eigenPositie.z - uitgang.position.z
+        )
+      : Infinity;
 
-    if (
-      localPlayerStatus === "alive" &&
-      monster &&
-      Math.hypot(
-        eigenPositie.x - monster.position.x,
-        eigenPositie.z - monster.position.z
-      ) < 0.6
-    ) {
-      localPlayerStatus = "dead";
+    /* Botsing heeft voorrang als beide tegelijk gebeuren. */
+    if (afstandMonster < MONSTER_HIT_RADIUS) {
+      setLocalPlayerStatus("dead");
+    } else if (afstandUitgang < 0.65) {
+      setLocalPlayerStatus("escaped");
     }
   }
 
-  const ids = [...roundParticipants];
-
-  for (const id of ids) {
+  /* Controleer ook iedere andere speler. */
+  for (const id of [...roundParticipants]) {
     if (id === playerId) continue;
 
     const p = playerStates.get(id);
@@ -1399,29 +1342,28 @@ function controleerSpel(delta) {
 
     if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
 
-    if (uitgang) {
-      const afstandUitgang = Math.hypot(
-        p.x - uitgang.position.x,
-        p.z - uitgang.position.z
-      );
+    const afstandMonster = monster
+      ? Math.hypot(
+          p.x - monster.position.x,
+          p.z - monster.position.z
+        )
+      : Infinity;
 
-      if (afstandUitgang < 0.65) {
-        p.status = "escaped";
-      }
-    }
+    const afstandUitgang = uitgang
+      ? Math.hypot(
+          p.x - uitgang.position.x,
+          p.z - uitgang.position.z
+        )
+      : Infinity;
 
-    if (
-      p.status === "alive" &&
-      monster &&
-      Math.hypot(
-        p.x - monster.position.x,
-        p.z - monster.position.z
-      ) < 0.6
-    ) {
+    if (afstandMonster < MONSTER_HIT_RADIUS) {
       p.status = "dead";
+    } else if (afstandUitgang < 0.65) {
+      p.status = "escaped";
     }
   }
 
+  /* Maak de lijst van statussen van alle deelnemers. */
   const statussen = [];
 
   for (const id of roundParticipants) {
@@ -1434,22 +1376,22 @@ function controleerSpel(delta) {
 
   if (!statussen.length) return;
 
-  const iedereenKlaar = statussen.every(
-    s => s === "escaped" || s === "dead"
-  );
+  /* Zolang er één levende speler is, gaat de ronde door. */
+  const iemandLeeftNog = statussen.some(s => s === "alive");
 
-  if (iedereenKlaar) {
-    const iemandOntsnapt = statussen.some(s => s === "escaped");
+  if (iemandLeeftNog) return;
 
-    if (iemandOntsnapt) {
-      winSpel(
-        statussen.every(s => s === "escaped")
-          ? "Alle spelers hebben de uitgang bereikt!"
-          : "Een speler heeft de uitgang bereikt. De ronde is gewonnen!"
-      );
-    } else {
-      verliesSpel();
-    }
+  /* De ronde eindigt pas als iedereen dood of ontsnapt is. */
+  const iemandOntsnapt = statussen.some(s => s === "escaped");
+
+  if (iemandOntsnapt) {
+    winSpel(
+      statussen.every(s => s === "escaped")
+        ? "Alle spelers hebben de uitgang bereikt!"
+        : "Een speler heeft de uitgang bereikt. De overige spelers zijn klaar!"
+    );
+  } else {
+    verliesSpel();
   }
 }
 
@@ -1473,6 +1415,8 @@ async function herstartHuidigLevel() {
     if (roomChannel && isHost) {
       resetPlayerStates();
       sendRoomEvent("game-restart", { level: gekozenLevel });
+    } else {
+      localPlayerStatus = "alive";
     }
   } catch (error) {
     console.error(error);
@@ -1515,6 +1459,8 @@ async function laadVolgendLevel() {
     if (roomChannel && isHost) {
       resetPlayerStates();
       sendRoomEvent("level-change", { level: gekozenLevel });
+    } else {
+      localPlayerStatus = "alive";
     }
 
     document.getElementById("levelText").textContent =
@@ -1610,6 +1556,7 @@ async function startVR() {
     gameGestart = true;
     overgangBezig = false;
     eindeSoort = "";
+    localPlayerStatus = "alive";
 
     verbergBericht();
 
@@ -1724,38 +1671,67 @@ function updateMobileUI() {
   if (!mobielActief) resetMobileControls();
 }
 
-async function probeerLiggend() {
+/* Fullscreen wordt rechtstreeks vanuit de Start-klik aangevraagd. */
+function probeerFullscreen() {
+  if (!isTouchDevice()) return Promise.resolve(false);
+
+  if (
+    document.fullscreenElement ||
+    document.webkitFullscreenElement
+  ) {
+    return Promise.resolve(true);
+  }
+
+  const root = document.documentElement;
+
+  try {
+    if (typeof root.requestFullscreen === "function") {
+      return Promise.resolve(root.requestFullscreen())
+        .then(() => true)
+        .catch(error => {
+          console.info("Fullscreen kon niet worden gestart:", error);
+          return false;
+        });
+    }
+
+    if (typeof root.webkitRequestFullscreen === "function") {
+      return Promise.resolve(root.webkitRequestFullscreen())
+        .then(() => true)
+        .catch(error => {
+          console.info("Fullscreen kon niet worden gestart:", error);
+          return false;
+        });
+    }
+  } catch (error) {
+    console.info("Fullscreen kon niet worden gestart:", error);
+    return Promise.resolve(false);
+  }
+
+  console.info("Deze browser ondersteunt de fullscreenfunctie niet.");
+  return Promise.resolve(false);
+}
+
+function probeerLiggendNaFullscreen() {
   if (!isTouchDevice()) return;
 
   try {
-    /* Eerst fullscreen aanvragen vanuit de startklik. */
-    if (!document.fullscreenElement &&
-        document.documentElement.requestFullscreen) {
-      try {
-        await document.documentElement.requestFullscreen();
-      } catch (error) {
-        console.info("Fullscreen kon niet worden gestart:", error);
-      }
-    }
-
-    /* Daarna proberen het scherm liggend vast te zetten. */
     const orientation = screen.orientation;
 
     if (orientation && typeof orientation.lock === "function") {
-      try {
-        await orientation.lock("landscape");
-      } catch (error) {
-        console.info("Liggende schermstand wordt niet ondersteund:", error);
-      }
+      Promise.resolve(orientation.lock("landscape"))
+        .catch(error => {
+          console.info("Liggende schermstand wordt niet ondersteund:", error);
+        });
     }
   } catch (error) {
-    console.info("Mobiele scherminstellingen konden niet worden toegepast:", error);
+    console.info("Schermstand kon niet worden ingesteld:", error);
   }
 }
 
 /* Linkerhelft: vegen om te lopen. */
 moveZone.addEventListener("pointerdown", e => {
   if (!gameGestart || renderer.xr.isPresenting || movePointer !== null) return;
+  if (roomChannel && localPlayerStatus !== "alive") return;
 
   e.preventDefault();
   movePointer = e.pointerId;
@@ -1775,6 +1751,7 @@ moveZone.addEventListener("pointerdown", e => {
 
 moveZone.addEventListener("pointermove", e => {
   if (e.pointerId !== movePointer || !gameGestart) return;
+  if (roomChannel && localPlayerStatus !== "alive") return;
 
   e.preventDefault();
 
@@ -1846,13 +1823,14 @@ lookZone.addEventListener("lostpointercapture", stopLook);
 
 function mobileInput(delta) {
   if (!gameGestart || renderer.xr.isPresenting) return;
+  if (roomChannel && localPlayerStatus !== "alive") return;
 
   if (Math.abs(moveX) + Math.abs(moveY) > 0.08) {
     beweegSpeler(moveX, moveY, delta);
   }
 }
 
-async function startDesktopGame() {
+function startDesktopGame() {
   if (roomChannel && !isHost) {
     status("Wachten op de host...");
     return;
@@ -1868,11 +1846,19 @@ async function startDesktopGame() {
     return;
   }
 
-  if (roomChannel && isHost) {
-    resetPlayerStates();
+  /* Belangrijk: fullscreen direct aanvragen bij de klik,
+     dus vóór andere asynchrone bewerkingen. */
+  let fullscreenPromise = Promise.resolve(false);
+
+  if (isTouchDevice()) {
+    fullscreenPromise = probeerFullscreen();
   }
 
-  await probeerLiggend();
+  if (roomChannel && isHost) {
+    resetPlayerStates();
+  } else if (!roomChannel) {
+    localPlayerStatus = "alive";
+  }
 
   gameEinde = false;
   gameGestart = true;
@@ -1888,6 +1874,11 @@ async function startDesktopGame() {
 
   updateMobileUI();
   document.getElementById("startButton").blur();
+
+  /* Probeer de liggende stand pas na de fullscreen-aanvraag. */
+  fullscreenPromise.then(() => {
+    probeerLiggendNaFullscreen();
+  });
 
   if (isHost && roomChannel) {
     sendRoomEvent("game-start", {
@@ -1920,6 +1911,12 @@ let isHost = false;
 let remotePlayers = new Map();
 let syncElapsed = 0;
 let lastHostState = 0;
+
+/* Status van alle spelers in de huidige ronde. */
+let playerStates = new Map();
+let roundParticipants = new Set();
+let localPlayerStatus = "alive";
+let gameEndSent = false;
 
 const playerNameEl = document.getElementById("playerName");
 const roomCodeEl = document.getElementById("roomCode");
@@ -1963,6 +1960,165 @@ if (multiplayerReady()) {
 
 function setRoomStatus(t) {
   playerCountEl.textContent = t;
+}
+
+function getRoomPlayerIds() {
+  const ids = new Set([playerId]);
+
+  if (!roomChannel) return [...ids];
+
+  try {
+    const presence = roomChannel.presenceState();
+
+    for (const [key, entries] of Object.entries(presence)) {
+      if (Array.isArray(entries) && entries.length > 0) {
+        ids.add(key);
+      }
+    }
+  } catch (error) {
+    console.warn("Presence kon niet worden gelezen:", error);
+  }
+
+  return [...ids];
+}
+
+function resetPlayerStates() {
+  playerStates.clear();
+  roundParticipants.clear();
+
+  localPlayerStatus = "alive";
+  gameEndSent = false;
+
+  if (!roomChannel || !isHost) return;
+
+  const ids = new Set(getRoomPlayerIds());
+
+  /* Neem ook spelers mee die al een player-state hebben verstuurd. */
+  for (const id of playerStates.keys()) {
+    ids.add(id);
+  }
+
+  ids.add(playerId);
+
+  for (const id of ids) {
+    roundParticipants.add(id);
+
+    if (id === playerId) {
+      playerStates.set(id, {
+        id,
+        name: (playerNameEl.value || "Speler").slice(0, 18),
+        x: speler.position.x,
+        z: speler.position.z,
+        yaw: speler.rotation.y,
+        status: "alive"
+      });
+    } else {
+      playerStates.set(id, {
+        id,
+        name: "Speler",
+        x: null,
+        z: null,
+        yaw: 0,
+        status: "alive"
+      });
+    }
+  }
+}
+
+function updateRoundParticipants() {
+  if (!roomChannel || !isHost) return;
+
+  const ids = getRoomPlayerIds();
+
+  for (const id of ids) {
+    if (!roundParticipants.has(id)) {
+      roundParticipants.add(id);
+
+      if (!playerStates.has(id)) {
+        playerStates.set(id, {
+          id,
+          name: "Speler",
+          x: null,
+          z: null,
+          yaw: 0,
+          status: "alive"
+        });
+      }
+    }
+  }
+
+  for (const id of [...roundParticipants]) {
+    if (!ids.includes(id)) {
+      roundParticipants.delete(id);
+      playerStates.delete(id);
+    }
+  }
+}
+
+function getAlivePlayerPositions() {
+  const result = [];
+
+  if (localPlayerStatus === "alive") {
+    const p = hoofdWereldPositie();
+
+    result.push({
+      id: playerId,
+      x: p.x,
+      z: p.z
+    });
+  }
+
+  for (const [id, p] of playerStates) {
+    if (id === playerId || p.status !== "alive") continue;
+
+    if (Number.isFinite(p.x) && Number.isFinite(p.z)) {
+      result.push({
+        id,
+        x: p.x,
+        z: p.z
+      });
+    }
+  }
+
+  return result;
+}
+
+function maakPlayerSnapshot() {
+  const spelers = [];
+
+  if (roomChannel && isHost) {
+    const eigenPositie = hoofdWereldPositie();
+
+    spelers.push({
+      id: playerId,
+      name: (playerNameEl.value || "Speler").slice(0, 18),
+      x: eigenPositie.x,
+      z: eigenPositie.z,
+      yaw: speler.rotation.y,
+      status: localPlayerStatus
+    });
+
+    for (const id of roundParticipants) {
+      if (id === playerId) continue;
+
+      const p = playerStates.get(id);
+
+      if (p) {
+        spelers.push({ ...p });
+      } else {
+        spelers.push({
+          id,
+          name: "Speler",
+          x: null,
+          z: null,
+          yaw: 0,
+          status: "alive"
+        });
+      }
+    }
+  }
+
+  return spelers;
 }
 
 function makeRemoteAvatar(id, name) {
@@ -2028,6 +2184,12 @@ function updateRemotePlayer(p) {
 
   g.position.set(Number(p.x), 0, Number(p.z));
   g.rotation.y = Number(p.yaw) || 0;
+
+  if (p.status === "dead" || p.status === "escaped") {
+    g.visible = false;
+  } else {
+    g.visible = true;
+  }
 }
 
 function removeRemotePlayer(id) {
@@ -2105,9 +2267,7 @@ async function connectRoom(code, host) {
     "broadcast",
     { event: "player-state" },
     ({ payload }) => {
-      if (!payload || !payload.id) return;
-
-      updateRemotePlayer(payload);
+      if (!payload || !payload.id || payload.id === playerId) return;
 
       if (isHost) {
         const bestaand = playerStates.get(payload.id) || {
@@ -2117,11 +2277,23 @@ async function connectRoom(code, host) {
         };
 
         bestaand.name = payload.name || bestaand.name;
-        bestaand.x = Number(payload.x);
-        bestaand.z = Number(payload.z);
-        bestaand.yaw = Number(payload.yaw) || 0;
+
+        const x = Number(payload.x);
+        const z = Number(payload.z);
+        const yaw = Number(payload.yaw);
+
+        if (Number.isFinite(x)) bestaand.x = x;
+        if (Number.isFinite(z)) bestaand.z = z;
+        if (Number.isFinite(yaw)) bestaand.yaw = yaw;
 
         playerStates.set(payload.id, bestaand);
+
+        /* Een speler die een positie stuurt, hoort bij deze ronde. */
+        roundParticipants.add(payload.id);
+
+        updateRemotePlayer(bestaand);
+      } else {
+        updateRemotePlayer(payload);
       }
     }
   );
@@ -2157,6 +2329,13 @@ async function connectRoom(code, host) {
             updateRemotePlayer(p);
           }
         }
+
+        /* De host bepaalt ook wanneer de lokale speler dood of ontsnapt is. */
+        const eigenStatus = payload.players.find(p => p.id === playerId);
+
+        if (eigenStatus && eigenStatus.status) {
+          setLocalPlayerStatus(eigenStatus.status);
+        }
       }
     }
   );
@@ -2178,6 +2357,7 @@ async function connectRoom(code, host) {
       try {
         const d = await laadLevelBestand(gekozenLevel);
         bouwWereld(d);
+        localPlayerStatus = "alive";
         startDesktopGameLocal();
         setRoomStatus("Spel gestart door de host.");
       } catch (e) {
@@ -2212,6 +2392,7 @@ async function connectRoom(code, host) {
 
         const d = await laadLevelBestand(gekozenLevel);
         bouwWereld(d);
+        localPlayerStatus = "alive";
         startDesktopGameLocal();
 
       } catch (e) {
@@ -2223,8 +2404,23 @@ async function connectRoom(code, host) {
   roomChannel.on(
     "broadcast",
     { event: "player-hello" },
-    async () => {
+    async ({ payload }) => {
       if (!isHost) return;
+
+      if (payload?.id && payload.id !== playerId) {
+        roundParticipants.add(payload.id);
+
+        if (!playerStates.has(payload.id)) {
+          playerStates.set(payload.id, {
+            id: payload.id,
+            name: "Speler",
+            x: null,
+            z: null,
+            yaw: 0,
+            status: "alive"
+          });
+        }
+      }
 
       updateRoundParticipants();
 
@@ -2282,8 +2478,15 @@ async function connectRoom(code, host) {
           }
         }
 
+        const eigenStatus = Array.isArray(payload.players)
+          ? payload.players.find(p => p.id === playerId)
+          : null;
+
+        localPlayerStatus = eigenStatus?.status || "alive";
+
         if (payload.running) {
           startDesktopGameLocal();
+          setLocalPlayerStatus(localPlayerStatus);
           setRoomStatus("Spel is al bezig. Je bent verbonden.");
         } else {
           gameGestart = false;
@@ -2312,6 +2515,7 @@ async function connectRoom(code, host) {
       try {
         const d = await laadLevelBestand(gekozenLevel);
         bouwWereld(d);
+        localPlayerStatus = "alive";
         startDesktopGameLocal();
       } catch (e) {
         setRoomStatus(e.message);
@@ -2346,6 +2550,7 @@ async function connectRoom(code, host) {
       });
 
       if (isHost) {
+        updateRoundParticipants();
         setRoomStatus("Kamer " + roomCodeActive + " • jij bent host");
         document.getElementById("startButton").disabled = !levelData;
       } else {
@@ -2437,6 +2642,7 @@ function startDesktopGameLocal() {
 
   document.getElementById("menu").style.display = "none";
   document.getElementById("hud").style.display = "block";
+  document.getElementById("startButton").disabled = true;
 
   updateMobileUI();
 }
@@ -2468,12 +2674,13 @@ renderer.setAnimationLoop(() => {
       if (syncElapsed >= 0.10) {
         syncElapsed = 0;
 
+        const eigenPositie = hoofdWereldPositie();
+
         sendRoomEvent("player-state", {
           id: playerId,
           name: (playerNameEl.value || "Speler").slice(0, 18),
-          x: speler.position.x,
-          y: speler.position.y,
-          z: speler.position.z,
+          x: eigenPositie.x,
+          z: eigenPositie.z,
           yaw: speler.rotation.y
         });
 
